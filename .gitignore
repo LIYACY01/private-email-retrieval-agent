@@ -1,0 +1,43 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Personal machine-local rules, SSH/compute topology, memos, and course handout
+AGENTS.md
+MEMO.md
+期末报告题目.docx
+
+# Large datasets, vectors, indexes, smoke runs, and temporary workspaces
+.local_data/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS & editor artifacts
+Thumbs.db
+desktop.ini
+.DS_Store
+~$*
+*.tmp
+*.swp
+.idea/
+.vscode/
+
+# LaTeX build intermediates (keep final .tex and .pdf)
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.bbl
+*.blg
