@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 0（收口中）` ｜ **最新 Git Tag**：`（待 Gate 1 通过后打 v0-smoke）` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 0 已通关 → 待启动 Phase 1` ｜ **最新 Git Tag**：`v0-smoke` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -10,8 +10,8 @@
 - [x] **T0.1 实验硬件体检与数据目录隔离** — 已验证 GPU 实验机硬件就绪（i9-13900HX + 15.8 GB RAM + RTX 4060 8 GB + CUDA 13.0）；大体积数据与缓存统一隔离在 `.local_data/`（已加入 `.gitignore`）。
 - [x] **T0.2 实验机依赖安装与功能验证** — Python 3.12 环境已装齐并验收 `faiss-cpu 1.16.1`、`rank-bm25 0.2.2`、`sentence-transformers 6.3.0`、`openai 3.76.1`、`python-dotenv 1.2.5`、`datasets 5.2.0`、`umap-learn 0.6.1`（原有 `torch 2.10.0+cu130` CUDA 完好；使用 `faiss.IndexHNSWFlat` 规避本地 C++ 编译需求）。
 - [x] **T0.3 加大版 5 引擎机能冒烟测试** — 拉取缓存 `BAAI/bge-small-en-v1.5`；实测 RTX 4060 FP16 向量化 `748–757 封/秒`（3k≈4s, 30k≈40s, 50k≈66s，峰值显存 `373.7 MB`）；实测 10k/30k 全部 5 引擎并提前排掉 3 坑（离线建库与在线服务内存分测、HNSW 走归一化 L2、BM25 与纯向量真值拆分）。
-- [x] **T0.4 落盘 `SPEC.md` v0.1、`TASKS.md`、`.gitignore` 与仓库初始化** — 已完成并脱敏。
-- [ ] **T0.5 Gate 1 独立审查与拍板** — 独立评审 `SPEC.md` v0.1 → 吸收合理意见并定稿 → 打 Tag `v0-smoke`。
+- [x] **T0.4 落盘 `SPEC.md` v0.1、`TASKS.md`、`.gitignore` 与仓库初始化** — 已完成脱敏并建好私有远程仓库。
+- [x] **T0.5 Gate 1 独立审查与拍板** — 独立盲审判定 `PASS WITH REVISIONS`（抓出 1 Blocker + 3 Major + 6 Minor）；已全量修订升级至 `SPEC.md` v0.2（改为严格 AST Import 白名单 + 场景 A 增设 `build_time_s <= 0.10s` + 拆清 BM25 独立评测通道 + 写死 Query 构造与指标公式 + 锁定 `serving_peak_wset_mb` 主门控），提交并打 Tag `v0-smoke`。
 
 ---
 
