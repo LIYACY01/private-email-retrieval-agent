@@ -1,0 +1,28 @@
+{
+  "dataset_name": "enron_3k",
+  "n_docs": 3000,
+  "dim": 384,
+  "raw_vectors_mb": 4.39,
+  "avg_chars": 834.31,
+  "p50_chars": 762.5,
+  "p95_chars": 1500.0,
+  "id_code_density": 0.025341,
+  "metadata_completeness": {
+    "sender": 1.0,
+    "date": 1.0,
+    "subject": 0.971
+  },
+  "pca_var_ratio_top16": 0.3386,
+  "pca_var_ratio_top64": 0.6119,
+  "est_intrinsic_dim_90pct": 211,
+  "sample_cosine_p50": 0.6557,
+  "sample_cosine_p90": 0.7482,
+  "sample_cosine_std": 0.074,
+  "pca_sample_size": 3000,
+  "pca_var_ratio_top128": 0.7836,
+  "id_code_sample_docs": 3000,
+  "sample_pairs": 2000,
+  "sample_cosine_mean": 0.6529,
+  "sample_cosine_p10": 0.5556,
+  "seed": 42
+}

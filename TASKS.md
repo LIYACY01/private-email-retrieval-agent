@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 0 已通关 → 待启动 Phase 1` ｜ **最新 Git Tag**：`v0-smoke` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 1 进行中（T1.2 已完成，待用户验收 → 下一项 T1.3）` ｜ **最新 Git Tag**：`v0-smoke` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -17,11 +17,22 @@
 
 ## Phase 1：固定基准数据与 5 引擎底盘（Day 2–4：12/28–12/30）
 
-- [ ] **T1.1 下载清洗 Enron 子集并冻结基准快照**（`scripts/prepare_data.py`）
-  - 产出：`.local_data/benchmarks/{3k, 30k}/`（清洗邮件、FP16 归一化 384 维向量、200 条 Holdout 语义 Query + Exact L2 真值、30 条关键词/元数据 Query）+ 只读清单 SHA256。
-- [ ] **T1.2 并行编写确定性数据体检器与 5 个检索引擎**
-  - 模块 A：`src/profiler.py`
-  - 模块 B：`src/engines/{base.py, exact.py, bm25_hybrid.py, hnsw.py, ivf_flat.py, ivf_pq.py, __init__.py}`
+- [x] **T1.1 下载清洗 Enron 子集并冻结基准快照**（`scripts/prepare_data.py`）
+  - 产出：`.local_data/benchmarks/{enron_3k, enron_30k}/` + `outputs/baselines/data_manifest.json`（含原始 CMU Enron SHA256 与所有冻结快照 SHA256）。
+  - 实测：CMU 官方归档 `517,401` 封流式扫描（0 解析错，过滤短正文 `11,498`、精确去重 `267,497`、保留 `238,406` 封）；`seed=42` 留出 `500` 封 Holdout 池，`enron_3k` 为 `enron_30k` 前缀子集；RTX 4060 FP16 向量化 `30,225` 条耗时 `53.76s`（`562.3 封/秒`，峰值显存 `1298.1 MB`），`float32` L2 范数精确 `[1.000000, 1.000000]`；元数据完整度 `sender=100% / date=100% / subject=96.84%`。
+  - 锚定分布（200 条 Holdout 语义查询 GT Top-1 余弦）：`enron_3k` `p25/p50/p75 = 0.7487 / 0.7807 / 0.8185`（min `0.6509`）；`enron_30k` `p25/p50/p75 = 0.7834 / 0.8104 / 0.8543`（min `0.6706`）。
+  - 关键词/元数据专项集：`30` 条（`id_code: 10`, `rare_term: 10`, `metadata_filter: 10` = 5 sender + 5 date_range），已修复初跑双计数 bug 并更新 manifest 哈希。
+- [x] **T1.2 并行编写确定性数据体检器与 5 个检索引擎**
+  - 模块 A：`src/profiler.py`（实现 `profile_dataset`、`save_diagnostic_plots` 与 CLI 入口，零原文/PII 输出）。
+  - 模块 B：`src/engines/{base.py, exact.py, bm25_hybrid.py, hnsw.py, ivf_flat.py, ivf_pq.py, __init__.py}`（统一 L2 度量与 $\cos = 1 - d_{L2}^2/2$；`BaseEngine` 预留 `ChromaEngine`/`IVFSQ8Engine` 扩展口；`base.py` 内置 `PyCallbackIOWriter/PyCallbackIOReader` Unicode 流式读写，彻底修复 Windows 中文路径下 FAISS C++ `fopen` 报错且零双倍峰值内存开销）。
+  - 体检单产出：`outputs/baselines/profile_3k.json`、`profile_30k.json` + `outputs/figures/profiler/`（6 张 300 DPI PNG）。
+  - 体检核心发现（`enron_3k` / `enron_30k`）：`raw_vectors_mb = 4.39 / 43.95 MB`；`id_code_density = 0.025341 / 0.024686`；`est_intrinsic_dim_90pct = 211 / 217`（高内在维度，预示低 `m` PQ 压缩损失明显）；`pca_var_ratio_top16 = 0.3386 / 0.3363`、`top64 = 0.6119 / 0.6065`；`sample_cosine p50/p90/std = 0.6557/0.7482/0.0740`（3k）vs `0.6543/0.7413/0.0732`（30k）。
+  - 5 引擎冒烟验证（GPU 实验机，`build / save / load / search` 全通，冻结快照 SHA256 核验未改）：
+    - `enron_3k`：`exact`（`build=0.003s`, `4.39MB`, `Recall@10=1.0000`, `max_cos_err=0.00e+00`）、`hnsw`（`0.638s`, `4.81MB`, `0.9735`）、`ivf_flat`（`0.059s`, `4.51MB`, `0.7555`）、`ivf_pq`（`0.642s`, `0.58MB`, `0.4925`）、`bm25_hybrid`（`0.340s`, `9.79MB`, 语义 `0.4440`，30 条关键词/元数据专项 **`hit@10=30/30`、0 过滤违规**，对比纯向量 `exact` 无过滤 `9/30`）。
+    - `enron_30k`：`exact`（`0.025s`, `43.95MB`, `1.0000`）、`hnsw`（`1.633s`, `48.07MB`, `0.9115`）、`ivf_flat`（`0.541s`, `44.36MB`, `0.8625`）、`ivf_pq`（`5.695s`, `1.71MB`, `0.4040`）、`bm25_hybrid`（`3.448s`, `95.27MB`, 30 条关键词/元数据 **`hit@10=30/30`、0 过滤违规**）。
+    - 异常校验：`ivf_pq(m=5)`、`bm25_hybrid(docs=None)`、未知引擎名均准确抛 `ValueError`；`bm25.pkl` 不含邮件原文。
+  - **留给 T1.3/T1.4 的关键观察**：① `rank_bm25` 在 200 条长语义查询上耗时较大（3k `9.5s` / 30k `124.7s`），印证 `SPEC.md` 将其限定在通道 2（30 条短关键词查询）的正确性；② `ivf_pq` 默认 `m=32, nprobe=16` 在 30k 仅 `1.71MB`（比 HNSW 小 28×）但 `Recall@10=0.4040`，与 `est_intrinsic_dim_90pct=217` 互相印证，T1.4 需重点扫 `m` / `nprobe` 并在必要时评估 `IVF-SQ8`。
+  - 脱敏扫描：`src/`、`outputs/baselines/profile_*.json` 敏感词 `0 hits`。
 - [ ] **T1.3 编写双阶段独立子进程评测器与单元测试**（`src/evaluator.py` + `tests/test_engines_and_eval.py`）
   - 验收：GPU 实验机跑 `pytest tests/` 全绿，实证 `IVF-PQ` 在线服务内存显著低于 `HNSW`。
 - [ ] **T1.4 跑 5 引擎基准帕累托前沿并校准 `SPEC.md` v1.0**（`scripts/run_baselines.py`）
