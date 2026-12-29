@@ -1,0 +1,155 @@
+{
+  "schema_version": "1.0",
+  "created_at_utc": "2026-12-28T03:32:27.976076+00:00",
+  "source": {
+    "name": "CMU Enron Email Dataset",
+    "url": "https://www.cs.cmu.edu/~enron/enron_mail_20150507.tar.gz",
+    "version": "enron_mail_20150507",
+    "raw_file": ".local_data/raw/enron_mail_20150507.tar.gz",
+    "raw_file_bytes": 443254787,
+    "raw_file_sha256": "b3da1b3fe0369ec3140bb4fbce94702c33b7da810ec15d718b3fadf5cd748ca7"
+  },
+  "cleaning_rules": {
+    "seed": 42,
+    "min_body_chars": 30,
+    "max_body_chars": 1500,
+    "dedup_key": "(subject.lower(), body_prefix_200)",
+    "text_for_embed_format": "Subject: {subject}\\n\\n{body}",
+    "holdout_pool_size": 500,
+    "enron_3k_is_prefix_of_enron_30k": true
+  },
+  "embedding": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "dim": 384,
+    "precision_inference": "float16 (CUDA)",
+    "precision_stored": "float32 (L2 unit-normalized)",
+    "distance_metric": "L2 (cos = 1 - d_L2^2 / 2)",
+    "device": "cuda",
+    "batch_size": 256,
+    "total_texts_embedded": 30225,
+    "elapsed_s": 53.76,
+    "throughput_docs_per_s": 562.3,
+    "peak_vram_mb": 1298.1
+  },
+  "parse_stats": {
+    "raw_total_files": 517401,
+    "dropped_parse_error": 0,
+    "dropped_short_body": 11498,
+    "dropped_duplicate": 267497,
+    "after_dedup_count": 238406,
+    "parse_elapsed_s": 460.35
+  },
+  "queries": {
+    "semantic_count": 200,
+    "semantic_rule": "Holdout emails (non-empty subject>=3, first_para>=40), Subject + first_para[:200]",
+    "keyword_count": 30,
+    "keyword_breakdown": {
+      "id_code": 10,
+      "rare_term": 10,
+      "metadata_filter": 10
+    }
+  },
+  "anchor_stats_gt_top1_cosine": {
+    "enron_3k": {
+      "min": 0.6509,
+      "p10": 0.7067,
+      "p25": 0.7487,
+      "p50": 0.7807,
+      "p75": 0.8185,
+      "p90": 0.869,
+      "max": 0.9816,
+      "mean": 0.7871,
+      "std": 0.0606
+    },
+    "enron_30k": {
+      "min": 0.6706,
+      "p10": 0.7417,
+      "p25": 0.7834,
+      "p50": 0.8104,
+      "p75": 0.8543,
+      "p90": 0.8889,
+      "max": 0.9816,
+      "mean": 0.8173,
+      "std": 0.0582
+    }
+  },
+  "snapshots": {
+    "enron_3k": {
+      "path": ".local_data/benchmarks/enron_3k",
+      "n_docs": 3000,
+      "files": {
+        "docs.jsonl": {
+          "bytes": 5719820,
+          "sha256": "1860556f484f5106cc74c0ecea9e60c65e81031ea5e16ee4564f85289af09cc0"
+        },
+        "gt_semantic.npy": {
+          "bytes": 16128,
+          "sha256": "38dd736c1884136e1c6c152d8edde80ecc55cee9071e85f40e6317ad34b67e57"
+        },
+        "gt_semantic_scores.npy": {
+          "bytes": 8128,
+          "sha256": "22bb6ede5fbb7aa0e4fa4b56c381de70d43070e771a8846506249287be412166"
+        },
+        "queries_keyword.json": {
+          "bytes": 19323,
+          "sha256": "7a75e7acdf6207ecbecfa9e4d86b646d840c5787976080100863ee34ee8faffd"
+        },
+        "queries_keyword_vec.npy": {
+          "bytes": 46208,
+          "sha256": "0d5637f30ddb0140c102029a9593178a1edcebc62568a06e069c540e768ad825"
+        },
+        "queries_semantic.json": {
+          "bytes": 71795,
+          "sha256": "408f1524717f5e7d36dce4b9481bcad1c54daa60ce586b76287b0915502f9316"
+        },
+        "queries_semantic_vec.npy": {
+          "bytes": 307328,
+          "sha256": "52315ff60fe70c0007c27a0773f42ac87ac42cd3b8732cfacfe9d000ad096a45"
+        },
+        "vectors.npy": {
+          "bytes": 4608128,
+          "sha256": "c797f19882355d9038253453aa92e58adf6db5a9c11abd23962dc62c180ae1fa"
+        }
+      }
+    },
+    "enron_30k": {
+      "path": ".local_data/benchmarks/enron_30k",
+      "n_docs": 30000,
+      "files": {
+        "docs.jsonl": {
+          "bytes": 56891460,
+          "sha256": "fc548a0d5c35fa9db5d9731a2b2e6ff30120e1507d264cde5f306209d24f3272"
+        },
+        "gt_semantic.npy": {
+          "bytes": 16128,
+          "sha256": "1889d38fe03e1cb2925c07c42dd62372d5ad8b1b3ac2460ad756ba1492d5acc8"
+        },
+        "gt_semantic_scores.npy": {
+          "bytes": 8128,
+          "sha256": "2348dd45e48f5000b022cf80407cc4d0e7e60027a3d32a3e19cfc869f3e7d504"
+        },
+        "queries_keyword.json": {
+          "bytes": 19323,
+          "sha256": "7a75e7acdf6207ecbecfa9e4d86b646d840c5787976080100863ee34ee8faffd"
+        },
+        "queries_keyword_vec.npy": {
+          "bytes": 46208,
+          "sha256": "0d5637f30ddb0140c102029a9593178a1edcebc62568a06e069c540e768ad825"
+        },
+        "queries_semantic.json": {
+          "bytes": 71795,
+          "sha256": "408f1524717f5e7d36dce4b9481bcad1c54daa60ce586b76287b0915502f9316"
+        },
+        "queries_semantic_vec.npy": {
+          "bytes": 307328,
+          "sha256": "52315ff60fe70c0007c27a0773f42ac87ac42cd3b8732cfacfe9d000ad096a45"
+        },
+        "vectors.npy": {
+          "bytes": 46080128,
+          "sha256": "32134e863069f38a1f66428d61e0a2d222a16bd197c18db693b6e03f6ceb12e6"
+        }
+      }
+    }
+  },
+  "total_elapsed_s": 1188.93
+}
