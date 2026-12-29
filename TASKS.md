@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 1 进行中（T1.2 已完成，待用户验收 → 下一项 T1.3）` ｜ **最新 Git Tag**：`v0-smoke` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 1 进行中（T1.3 已完成，待用户验收 → 下一项 T1.4）` ｜ **最新 Git Tag**：`v0-smoke` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -33,8 +33,15 @@
     - 异常校验：`ivf_pq(m=5)`、`bm25_hybrid(docs=None)`、未知引擎名均准确抛 `ValueError`；`bm25.pkl` 不含邮件原文。
   - **留给 T1.3/T1.4 的关键观察**：① `rank_bm25` 在 200 条长语义查询上耗时较大（3k `9.5s` / 30k `124.7s`），印证 `SPEC.md` 将其限定在通道 2（30 条短关键词查询）的正确性；② `ivf_pq` 默认 `m=32, nprobe=16` 在 30k 仅 `1.71MB`（比 HNSW 小 28×）但 `Recall@10=0.4040`，与 `est_intrinsic_dim_90pct=217` 互相印证，T1.4 需重点扫 `m` / `nprobe` 并在必要时评估 `IVF-SQ8`。
   - 脱敏扫描：`src/`、`outputs/baselines/profile_*.json` 敏感词 `0 hits`。
-- [ ] **T1.3 编写双阶段独立子进程评测器与单元测试**（`src/evaluator.py` + `tests/test_engines_and_eval.py`）
-  - 验收：GPU 实验机跑 `pytest tests/` 全绿，实证 `IVF-PQ` 在线服务内存显著低于 `HNSW`。
+- [x] **T1.3 编写双阶段独立子进程评测器与单元测试**（`src/evaluator.py` + `tests/test_engines_and_eval.py`）
+  - 模块：`src/evaluator.py`（严格实现 `SPEC.md` 4.3 双通道 + 双阶段隔离）：通道 1（200 条语义 Query × `{exact, hnsw, ivf_flat, ivf_pq}`，拒绝混入 `bm25_hybrid`）拆分为 Stage A `build_worker`（测 `build_time_s`/`build_peak_wset_mb`/`index_disk_mb`）与 Stage B `serve_worker`（结构性禁止传 `vectors_path`，不加载 `vectors.npy`，复用引擎 `PyCallbackIOWriter/Reader`，测 `base_wset_mb`/`serving_peak_wset_mb`/`serving_wset_delta_mb`/`recall_at_10`/`effective_qps`，单进程默认超时 60s）；通道 2（30 条关键词/元数据 Query × `exact` vs `bm25_hybrid`，汇报 `keyword_hit_at_10`、`mean_recall_at_k`、`mrr_at_k`、`filter_violations` 与分类型拆解）；含硬门槛 `FeasibleQPS` 打分函数。
+  - 单测：`tests/test_engines_and_eval.py` 在 GPU 实验机 `kaggle` 环境实跑 **`16 passed in 23.28s`**（覆盖未知引擎、`ivf_pq` 整除与参数校验、`bm25_hybrid` 非空 `docs` 与过滤零违规、5 引擎中文路径存取往返、`exact` 与冻结 GT 零误差、`FeasibleQPS` 边界、双阶段隔离及删除 `vectors.npy` 后 Stage B 仍可独立服务、子进程超时捕获）。
+  - 双阶段隔离关键实证（`enron_30k` 默认参数，直接证明为何必须拆分 Stage A / Stage B）：
+    - `ivf_pq`（`nlist=128, m=32, nbits=8, nprobe=16`）：Stage A 建库峰值 `340.98 MB`（离线聚类尖峰）→ Stage B 在线服务峰值 **`61.29 MB`**（`delta=9.52 MB`、`disk=1.71 MB`、`Recall@10=0.4040`、`effective_qps=17,704.19`）。
+    - `hnsw`（`M=16, efConstruction=200, efSearch=64`）：Stage A 建库峰值 `149.16 MB` → Stage B 在线服务峰值 **`102.28 MB`**（`delta=52.16 MB`、`disk=48.07 MB`、`Recall@10=0.9230`、`effective_qps=25,998.69`）。
+    - 对比：`ivf_pq` 在线服务峰值比 `hnsw` 低 **`40.99 MB`（-40.1%）**，工作集增量小 **5.5×**，磁盘体积小 **28.1×**；`exact` 3k/30k 为 `56.98 / 96.79 MB`（`build=0.0028 / 0.0263s`、`Recall@10=1.0000`、`QPS=17,735.49 / 1,103.27`）。
+  - 通道 2 专项实证（30 条关键词/元数据 Query）：`enron_3k` `exact` **`9/30`（30.0%, `0.271 ms/q`）** vs `bm25_hybrid` **`30/30`（100.0%, `3.348 ms/q`, `mrr=0.8667`, 0 过滤违规）**；`enron_30k` `exact` **`9/30`（30.0%, `0.902 ms/q`, `id_code=0/10`）** vs `bm25_hybrid` **`30/30`（100.0%, `36.475 ms/q`, `mrr=0.9833`, 0 过滤违规）**。
+  - **留给 T1.4 的注意**：`ivf_pq` 在 Stage B 实测仅 `61.29 MB`、空间非常充裕，T1.4 重点扫 `m` / `nprobe` 看能否把 `Recall@10` 拉上 `0.85`（同时按 `SPEC.md` 5.1 备好 `IVF-SQ8` 方案），并校准场景 A/B/C 的 `M_limit` 与 `Oracle_Best_Feasible_QPS`。
 - [ ] **T1.4 跑 5 引擎基准帕累托前沿并校准 `SPEC.md` v1.0**（`scripts/run_baselines.py`）
   - 产出：`outputs/baselines/pareto_3k.json`、`pareto_30k.json` 与帕累托初图；将实测校准后的场景 C `M_limit` 回写进 `SPEC.md` v1.0；打 Tag **`v1-engines`**（**锁死任务 1.1 终极止损底牌**）。
 
