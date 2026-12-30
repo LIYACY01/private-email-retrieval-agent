@@ -56,7 +56,7 @@
 
 ## Phase 2：自主 Agent 状态机与图文报告器（Day 5–7：12/31–01/02）
 
-- [ ] **T2.1 配置 Agent 大脑接入（`.env` / 本地 Ollama 7B）** — 配置云端 API 凭据或本地 Ollama `qwen2.5-coder:7b`，跑通连通性冒烟。
+- [ ] **T2.1 配置三档 Agent 大脑接入（方案 B：`qwen2.5-coder:3b` + `qwen2.5-coder:7b` + 云端强模型）** — 本地 Ollama `3b`/`7b` 权重已就绪，验证 `http://127.0.0.1:11434/v1` 双本地模型与 `.env` 云端 API 连通性冒烟（两本地模型串行切换防 8 GB 显存撞车）。
 - [ ] **T2.2 实现 `src/baselines/`（`V_const`/`V_rand5`/`V_rule` 非 LLM 对照）、`src/agent_loop.py`（V0/V1/V1-resample×5/V2 + `best-so-far` + metric-only 反馈 + 加固 AST 白名单 + free/template 双模式）与 `scripts/run_agent.py`**
   - 验收：4 类互斥失败桶、AST 防逃逸（含 `__` 与文件 I/O）及 `best-so-far` 逻辑单测通过；支持 CLI 一键跑通完整流程。
 - [ ] **T2.3 实现 `src/reporter.py`** — 自动生成 Top-K 命中表、时间线/PCA 散点图、汇总 3 图 2 表脚本与 `pass@1`/`pass@3`/`pass^3` + Token 经济帕累托汇总。
@@ -67,8 +67,8 @@
 ## Phase 3：受控全矩阵实验与数据冻结（Day 8–10：01/03–01/05）
 
 - [ ] **T3.1 单轮试跑核对 Token 成本与日志格式**（`scripts/run_experiments.py --pilot`）
-- [ ] **T3.2 运行完整受控矩阵（3 场景 × V0/V1/V2 × 双模型 × 3 次重复）**
-  - **2027-01-04 硬止损检查点**：检查 V2 稳定性与失败桶分布，决定是否启用一级降级（`template` 对照）或切任务 1.1。
+- [ ] **T3.2 运行完整受控矩阵（3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档模型 `3b / 7b / 云端强模型` × 3 次重复）**
+  - **2027-01-04 硬止损检查点**：检查 V2 稳定性与失败桶分布，决定是否启用一级降级（`template` 对照）或切任务 1.1；本地 `7b` 与 `3b` 串行运行。
 - [ ] **T3.3 导出全部 300 DPI 核心 3 图 2 表并冻结数据** — 挑出场景 C「专家 vs Agent 轨迹对照」样本；打 Tag **`v3-exp-frozen`**。
 
 ---
