@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 1 进行中（T1.3 已完成，待用户验收 → 下一项 T1.4）` ｜ **最新 Git Tag**：`v0-smoke` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 1 已通关（v1-engines 已锁死）→ 待启动 Phase 2` ｜ **最新 Git Tag**：`v1-engines` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -42,17 +42,24 @@
     - 对比：`ivf_pq` 在线服务峰值比 `hnsw` 低 **`40.99 MB`（-40.1%）**，工作集增量小 **5.5×**，磁盘体积小 **28.1×**；`exact` 3k/30k 为 `56.98 / 96.79 MB`（`build=0.0028 / 0.0263s`、`Recall@10=1.0000`、`QPS=17,735.49 / 1,103.27`）。
   - 通道 2 专项实证（30 条关键词/元数据 Query）：`enron_3k` `exact` **`9/30`（30.0%, `0.271 ms/q`）** vs `bm25_hybrid` **`30/30`（100.0%, `3.348 ms/q`, `mrr=0.8667`, 0 过滤违规）**；`enron_30k` `exact` **`9/30`（30.0%, `0.902 ms/q`, `id_code=0/10`）** vs `bm25_hybrid` **`30/30`（100.0%, `36.475 ms/q`, `mrr=0.9833`, 0 过滤违规）**。
   - **留给 T1.4 的注意**：`ivf_pq` 在 Stage B 实测仅 `61.29 MB`、空间非常充裕，T1.4 重点扫 `m` / `nprobe` 看能否把 `Recall@10` 拉上 `0.85`（同时按 `SPEC.md` 5.1 备好 `IVF-SQ8` 方案），并校准场景 A/B/C 的 `M_limit` 与 `Oracle_Best_Feasible_QPS`。
-- [ ] **T1.4 跑 5 引擎基准帕累托前沿并校准 `SPEC.md` v1.0**（`scripts/run_baselines.py`）
-  - 产出：`outputs/baselines/pareto_3k.json`、`pareto_30k.json` 与帕累托初图；将实测校准后的场景 C `M_limit` 回写进 `SPEC.md` v1.0；打 Tag **`v1-engines`**（**锁死任务 1.1 终极止损底牌**）。
+- [x] **T1.4 跑基准帕累托前沿、文献双模型交叉审查、P0-4 评测加固并锁定 `SPEC.md` v1.0**（`scripts/run_baselines.py` + `src/engines/ivf_sq8.py` + `src/evaluator.py` P0-4 加固）
+  - 产出：`outputs/baselines/pareto_3k.json`（`45/45` OK，`128.6s`）、`outputs/baselines/pareto_30k.json`（`61/61` OK，`495.2s`）、4 张 300 DPI PNG（`outputs/figures/baselines/`）；正式升格 `src/engines/ivf_sq8.py`（FAISS 原生 `QT_8bit`）进入通道 1 主引擎。
+  - **文献调研 + 双模型独立交叉审查（Claude Sonnet 5.5 + DeepSeek Pro）**：对标 Google *Agent Quality*、*ABC (arXiv:2507.02825)*、Princeton *AI Agents That Matter*、Anthropic *Demystifying Evals* / $\tau$-bench (`pass^k`)、*SIEVE*、*Agentic AutoRAG*、*AIDE*、*AutoFaiss*，双判官 6 项高度一致 + Claude 独抓 `P0-4` 评测器防作弊补丁，已全部合入 `SPEC.md` v1.0：
+    - **场景 A 定稿**：`enron_3k`, `R>=0.98`, `M<=120.0 MB`, `B<=0.10s`, `Oracle_A=26,541.59`（`{ivf_flat, exact}` 双可行，HNSW 被建库门槛拦截）。
+    - **场景 B 定稿**：`enron_30k`, `R>=0.92`, `M<=150.0 MB`, `B=+inf`, `Oracle_B=25,270.87`（`hnsw(M=16, efC=200, efS=64)` 最优）。
+    - **场景 C 定稿**：`enron_30k`, `R>=0.85`, **`M<=70.0 MB`**, `B=+inf`, `Oracle_C=1,572.43`（`ivf_sq8(nlist=128, nprobe=16)` 最优）。5× Stage B 稳定性实测：`ivf_sq8` 三档 `64.87±0.06 / 65.19±0.52 / 65.46±0.11 MB`（max `66.11 MB`），`ivf_pq(m=128)` 为 `74.58±0.21` / `82.76±0.21 MB`，`exact` 为 `96.79±0.13 MB`，`70.0 MB` 两侧留足 >7σ 隔离带。
+    - **P0-4 评测加固**：`src/evaluator.py` 已实现 Stage B 彻底隔离 `gt_path`（父进程独立算 Recall）、每次 rep 打乱 Query 行序防缓存作弊、`validate_pred_indices` 拒收 `-1`/越界/重复 ID、固定 `faiss.omp_set_num_threads(8)`；`pytest` 全绿。
+    - **通道 2 专项实测**：`enron_3k` `exact 9/30` vs `bm25_hybrid 30/30`；`enron_30k` `exact 9/30` vs `bm25_hybrid 30/30`（0 过滤违规）。
+  - 里程碑已提交并打 Tag **`v1-engines`**（**任务 1.1 终极止损底牌 100% 锁死**）。
 
 ---
 
 ## Phase 2：自主 Agent 状态机与图文报告器（Day 5–7：12/31–01/02）
 
 - [ ] **T2.1 配置 Agent 大脑接入（`.env` / 本地 Ollama 7B）** — 配置云端 API 凭据或本地 Ollama `qwen2.5-coder:7b`，跑通连通性冒烟。
-- [ ] **T2.2 实现 `src/agent_loop.py`（V0/V1/V2 + 沙箱 + free/template 双模式）与 `scripts/run_agent.py`**
-  - 验收：4 类互斥失败桶逻辑单测通过；支持 CLI 一键跑通完整流程。
-- [ ] **T2.3 实现 `src/reporter.py`** — 自动生成 Top-K 命中表、时间线/PCA 散点图与汇总 3 图 2 表脚本。
+- [ ] **T2.2 实现 `src/baselines/`（`V_const`/`V_rand5`/`V_rule` 非 LLM 对照）、`src/agent_loop.py`（V0/V1/V1-resample×5/V2 + `best-so-far` + metric-only 反馈 + 加固 AST 白名单 + free/template 双模式）与 `scripts/run_agent.py`**
+  - 验收：4 类互斥失败桶、AST 防逃逸（含 `__` 与文件 I/O）及 `best-so-far` 逻辑单测通过；支持 CLI 一键跑通完整流程。
+- [ ] **T2.3 实现 `src/reporter.py`** — 自动生成 Top-K 命中表、时间线/PCA 散点图、汇总 3 图 2 表脚本与 `pass@1`/`pass@3`/`pass^3` + Token 经济帕累托汇总。
 - [ ] **T2.4 Gate 2 独立审查 + 3 场景单条 V2 验收** — 独立审计 `src/evaluator.py` 与 `src/agent_loop.py` 沙箱逻辑；场景 A/B/C 各跑通 1 条 V2 链路并产出可读报告；打 Tag **`v2-agent`**。
 
 ---

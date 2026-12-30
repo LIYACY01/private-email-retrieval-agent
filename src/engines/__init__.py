@@ -8,6 +8,7 @@ from .exact import ExactEngine
 from .hnsw import HNSWEngine
 from .ivf_flat import IVFFlatEngine
 from .ivf_pq import IVFPQEngine
+from .ivf_sq8 import IVFSQ8Engine
 
 ENGINE_REGISTRY: dict[str, type[BaseEngine]] = {
     "exact": ExactEngine,
@@ -15,6 +16,7 @@ ENGINE_REGISTRY: dict[str, type[BaseEngine]] = {
     "hnsw": HNSWEngine,
     "ivf_flat": IVFFlatEngine,
     "ivf_pq": IVFPQEngine,
+    "ivf_sq8": IVFSQ8Engine,
 }
 
 
@@ -35,6 +37,7 @@ __all__ = [
     "HNSWEngine",
     "IVFFlatEngine",
     "IVFPQEngine",
+    "IVFSQ8Engine",
     "ENGINE_REGISTRY",
     "create_engine",
 ]

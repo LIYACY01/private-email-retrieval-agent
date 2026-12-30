@@ -20,6 +20,7 @@ from src.evaluator import (
     evaluate_ann_engine,
     evaluate_keyword_channel,
     evaluate_keyword_engine,
+    validate_pred_indices,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -305,6 +306,61 @@ def test_serve_worker_rejects_vectors_path() -> None:
         )
 
 
+def test_serve_worker_rejects_gt_path() -> None:
+    with pytest.raises(ValueError, match="must never receive gt_path"):
+        _worker_serve(
+            {
+                "engine_name": "exact",
+                "index_dir": "dummy",
+                "query_vectors_path": "dummy",
+                "gt_path": "forbidden_gt.npy",
+            }
+        )
+
+
+def test_validate_pred_indices_guards() -> None:
+    good = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int64)
+    ok, err = validate_pred_indices(good, n_queries=2, k=3, n_docs=10)
+    assert ok is True and err is None
+
+    # Rejects -1 FAISS padding
+    neg = np.array([[0, 1, -1], [3, 4, 5]], dtype=np.int64)
+    ok, err = validate_pred_indices(neg, n_queries=2, k=3, n_docs=10)
+    assert ok is False and "out of range" in (err or "")
+
+    # Rejects out-of-range ID
+    oob = np.array([[0, 1, 10], [3, 4, 5]], dtype=np.int64)
+    ok, err = validate_pred_indices(oob, n_queries=2, k=3, n_docs=10)
+    assert ok is False and "out of range" in (err or "")
+
+    # Rejects duplicates in a query row
+    dup = np.array([[0, 1, 1], [3, 4, 5]], dtype=np.int64)
+    ok, err = validate_pred_indices(dup, n_queries=2, k=3, n_docs=10)
+    assert ok is False and "Duplicate" in (err or "")
+
+    # Rejects shape mismatch
+    ok, err = validate_pred_indices(good[:1], n_queries=2, k=3, n_docs=10)
+    assert ok is False and "shape" in (err or "")
+
+
+def test_ivf_sq8_roundtrip_and_channel1_eval(tmp_path: Path) -> None:
+    bench = _write_synthetic_benchmark(tmp_path, n_docs=400)
+    res = evaluate_ann_engine(
+        bench,
+        "ivf_sq8",
+        params={"nlist": 8, "nprobe": 4},
+        r_target=0.5,
+        m_limit=1024.0,
+        b_limit=10.0,
+        tmp_root=tmp_path / "tmp_sq8",
+    )
+    assert res["ok"] is True
+    assert res["loaded_raw_vectors"] is False
+    assert res["loaded_gt"] is False
+    assert res["recall_at_10"] >= 0.5
+    assert res["effective_qps"] > 0.0
+
+
 def test_two_stage_subprocess_isolation_on_synthetic(tmp_path: Path) -> None:
     bench = _write_synthetic_benchmark(tmp_path)
     res = evaluate_ann_engine(
@@ -326,16 +382,17 @@ def test_two_stage_subprocess_isolation_on_synthetic(tmp_path: Path) -> None:
     assert res["feasible"] is True
     assert res["feasible_qps"] == pytest.approx(res["effective_qps"], rel=1e-4)
 
-    # Prove Stage B works cleanly even when vectors.npy is completely removed
+    # Prove Stage B works cleanly without vectors.npy AND without gt_path
     idx_dir = Path(res["index_dir"])
     (bench / "vectors.npy").unlink()
+    pred_out = tmp_path / "serve_only" / "pred_indices.npy"
     serve_res = _run_worker_subprocess(
         "serve",
         {
             "engine_name": "exact",
             "index_dir": str(idx_dir),
             "query_vectors_path": str(bench / "queries_semantic_vec.npy"),
-            "gt_path": str(bench / "gt_semantic.npy"),
+            "pred_indices_path": str(pred_out),
             "k": 10,
             "min_reps": 2,
             "fast_reps": 4,
@@ -346,7 +403,10 @@ def test_two_stage_subprocess_isolation_on_synthetic(tmp_path: Path) -> None:
     )
     assert serve_res["ok"] is True
     assert serve_res["loaded_raw_vectors"] is False
-    assert serve_res["recall_at_10"] == pytest.approx(1.0)
+    assert serve_res["loaded_gt"] is False
+    pred_arr = np.load(pred_out)
+    gt_arr = np.load(bench / "gt_semantic.npy")
+    assert compute_recall_at_k(pred_arr, gt_arr, k=10) == pytest.approx(1.0)
 
 
 def test_keyword_channel_on_synthetic(tmp_path: Path) -> None:
@@ -431,3 +491,21 @@ def test_enron_30k_ivf_pq_serving_memory_lower_than_hnsw(tmp_path: Path) -> None
     assert pq_res["serving_peak_wset_mb"] < hnsw_res["serving_peak_wset_mb"]
     # On 30k x 384d, HNSW holds ~48 MB index vs ~1.7 MB for IVF-PQ -> gap >= 20 MB
     assert (hnsw_res["serving_peak_wset_mb"] - pq_res["serving_peak_wset_mb"]) >= 20.0
+
+
+@pytest.mark.skipif(not BENCH_30K.is_dir(), reason="enron_30k frozen snapshot missing")
+def test_enron_30k_ivf_sq8_clears_scenario_c_thresholds(tmp_path: Path) -> None:
+    sq8_res = evaluate_ann_engine(
+        BENCH_30K,
+        "ivf_sq8",
+        params={"nlist": 128, "nprobe": 16},
+        r_target=0.85,
+        m_limit=70.0,
+        tmp_root=tmp_path,
+    )
+    assert sq8_res["ok"] is True
+    assert sq8_res["loaded_raw_vectors"] is False
+    assert sq8_res["loaded_gt"] is False
+    assert sq8_res["feasible"] is True
+    assert sq8_res["recall_at_10"] >= 0.85
+    assert sq8_res["serving_peak_wset_mb"] <= 70.0

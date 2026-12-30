@@ -45,13 +45,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-CHANNEL1_ENGINES: tuple[str, ...] = ("exact", "hnsw", "ivf_flat", "ivf_pq")
+CHANNEL1_ENGINES: tuple[str, ...] = ("exact", "hnsw", "ivf_flat", "ivf_pq", "ivf_sq8")
 CHANNEL2_ENGINES: tuple[str, ...] = ("exact", "bm25_hybrid")
 DEFAULT_TIMEOUT_S: float = 60.0
 DEFAULT_K: int = 10
 DEFAULT_MIN_REPS: int = 5
 DEFAULT_FAST_REPS: int = 20
 DEFAULT_FAST_THRESHOLD_S: float = 0.05
+DEFAULT_FAISS_OMP_THREADS: int = 8
 STDERR_TAIL_CHARS: int = 2000
 
 
@@ -93,6 +94,39 @@ def dir_size_mb(path: Path) -> float:
         if item.is_file():
             total += int(item.stat().st_size)
     return round(float(total) / (1024.0 * 1024.0), 4)
+
+
+def validate_pred_indices(
+    pred_indices: np.ndarray,
+    *,
+    n_queries: int,
+    k: int,
+    n_docs: int,
+) -> tuple[bool, str | None]:
+    """Validate predicted doc IDs against ABC Outcome Validity rules (P0-4).
+
+    Enforces exact shape ``(n_queries, k)``, valid doc IDs ``0 <= id < n_docs``
+    (rejecting FAISS ``-1`` padding), and no duplicate IDs within a query row.
+    """
+    arr = np.asarray(pred_indices)
+    if arr.ndim != 2 or arr.shape != (int(n_queries), int(k)):
+        return False, f"Invalid indices shape: expected {(n_queries, k)}, got {arr.shape}"
+    if not np.issubdtype(arr.dtype, np.integer):
+        return False, f"Invalid indices dtype: expected integer, got {arr.dtype}"
+    if arr.size == 0:
+        return False, "Predicted indices array is empty"
+    min_id = int(arr.min())
+    max_id = int(arr.max())
+    if min_id < 0 or max_id >= int(n_docs):
+        return (
+            False,
+            f"Predicted indices out of range [0, {n_docs}): min={min_id}, max={max_id}",
+        )
+    if int(n_docs) >= int(k):
+        for row_idx in range(int(n_queries)):
+            if len(set(arr[row_idx].tolist())) < int(k):
+                return False, f"Duplicate document IDs in query row {row_idx}"
+    return True, None
 
 
 def compute_recall_at_k(
@@ -431,18 +465,24 @@ def _worker_build(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
-    """Stage B worker: clean serving process that NEVER loads ``vectors.npy``."""
-    # Structural safety guard: refuse configs attempting to pass vectors.npy
+    """Stage B worker: clean serving process that NEVER loads ``vectors.npy`` or GT."""
+    # Structural safety guards (P0-4): refuse vectors.npy and gt_path in worker
     if "vectors_path" in config:
         raise ValueError("serve_worker must never receive vectors_path")
+    if "gt_path" in config:
+        raise ValueError("serve_worker must never receive gt_path (GT isolation)")
 
-    import faiss  # noqa: F401 - loaded before measuring base_wset_mb noise floor
+    import faiss
     from src.engines import create_engine
+
+    omp_threads = config.get("omp_threads", DEFAULT_FAISS_OMP_THREADS)
+    if omp_threads is not None and int(omp_threads) > 0:
+        faiss.omp_set_num_threads(int(omp_threads))
 
     engine_name = str(config["engine_name"])
     index_dir = Path(config["index_dir"])
     query_vec_path = Path(config["query_vectors_path"])
-    gt_path_raw = config.get("gt_path")
+    pred_indices_path_raw = config.get("pred_indices_path")
     k = int(config.get("k", DEFAULT_K))
     min_reps = int(config.get("min_reps", DEFAULT_MIN_REPS))
     fast_reps = int(config.get("fast_reps", DEFAULT_FAST_REPS))
@@ -460,29 +500,48 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
     after_load_mem = get_process_memory_mb()
 
     query_vectors = np.ascontiguousarray(np.load(query_vec_path), dtype=np.float32)
-    n_queries = int(query_vectors.shape[0])
+    n_queries, dim = int(query_vectors.shape[0]), int(query_vectors.shape[1])
     if n_queries < 1:
         raise ValueError("query_vectors is empty")
 
-    # Warmup 1 un-timed round
-    scores, pred_indices = engine.search(query_vectors, None, k=k)
+    # Warmup using synthetic random unit vectors unrelated to evaluation queries
+    rng = np.random.default_rng(20261230)
+    warmup_q = rng.normal(size=(min(16, n_queries), dim)).astype(np.float32)
+    warmup_q /= np.maximum(np.linalg.norm(warmup_q, axis=1, keepdims=True), 1e-12)
+    _ = engine.search(np.ascontiguousarray(warmup_q, dtype=np.float32), None, k=k)
 
-    # Timed search repetitions: start with min_reps, auto-extend to fast_reps
-    # if average single search pass is faster than fast_threshold_s.
+    # Timed search repetitions: rep 0 uses canonical query order for Recall;
+    # subsequent reps permute row order on fresh copies to defeat dict caching.
     elapsed_list: list[float] = []
-    for _ in range(max(1, min_reps)):
+    canonical_scores: np.ndarray | None = None
+    canonical_indices: np.ndarray | None = None
+
+    def _run_one_rep(rep_idx: int) -> float:
+        nonlocal canonical_scores, canonical_indices
+        if rep_idx == 0:
+            q_batch = np.ascontiguousarray(query_vectors.copy(), dtype=np.float32)
+            ts0 = time.perf_counter()
+            s, idx = engine.search(q_batch, None, k=k)
+            dt = time.perf_counter() - ts0
+            canonical_scores = s
+            canonical_indices = np.asarray(idx, dtype=np.int64)
+            return dt
+        perm = rng.permutation(n_queries)
+        q_batch = np.ascontiguousarray(query_vectors[perm].copy(), dtype=np.float32)
         ts0 = time.perf_counter()
-        scores, pred_indices = engine.search(query_vectors, None, k=k)
-        elapsed_list.append(time.perf_counter() - ts0)
+        _s, _idx = engine.search(q_batch, None, k=k)
+        return time.perf_counter() - ts0
+
+    for rep_i in range(max(1, min_reps)):
+        elapsed_list.append(_run_one_rep(rep_i))
 
     if (sum(elapsed_list) / len(elapsed_list)) < fast_threshold_s and fast_reps > len(
         elapsed_list
     ):
-        for _ in range(fast_reps - len(elapsed_list)):
-            ts0 = time.perf_counter()
-            scores, pred_indices = engine.search(query_vectors, None, k=k)
-            elapsed_list.append(time.perf_counter() - ts0)
+        for rep_i in range(len(elapsed_list), fast_reps):
+            elapsed_list.append(_run_one_rep(rep_i))
 
+    assert canonical_scores is not None and canonical_indices is not None
     avg_search_s = sum(elapsed_list) / float(len(elapsed_list))
     effective_qps = float(n_queries) / max(avg_search_s, 1e-12)
 
@@ -492,10 +551,10 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
     serving_wset_delta_mb = round(serving_end_rss_mb - base_wset_mb, 3)
     serving_peak_delta_mb = round(serving_peak_wset_mb - base_wset_mb, 3)
 
-    recall_val: float | None = None
-    if gt_path_raw:
-        gt_indices = np.load(Path(gt_path_raw))
-        recall_val = round(compute_recall_at_k(pred_indices, gt_indices, k=k), 6)
+    if pred_indices_path_raw:
+        pred_path = Path(pred_indices_path_raw)
+        pred_path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(pred_path, canonical_indices)
 
     disk_mb = dir_size_mb(index_dir)
 
@@ -505,14 +564,14 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
         "stage": "serve",
         "engine": engine_name,
         "loaded_raw_vectors": False,
+        "loaded_gt": False,
+        "omp_threads": int(omp_threads) if omp_threads is not None else None,
         "n_queries": n_queries,
         "k": k,
         "search_reps": len(elapsed_list),
         "load_time_s": round(load_time_s, 6),
         "avg_search_s": round(avg_search_s, 6),
         "effective_qps": round(effective_qps, 2),
-        "recall_at_10": recall_val if k == 10 else None,
-        "recall_at_k": recall_val,
         "base_wset_mb": base_wset_mb,
         "after_load_rss_mb": after_load_mem["rss_mb"],
         "serving_end_rss_mb": serving_end_rss_mb,
@@ -520,7 +579,7 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
         "serving_wset_delta_mb": serving_wset_delta_mb,
         "serving_peak_delta_mb": serving_peak_delta_mb,
         "index_disk_mb": disk_mb,
-        "score_shape": [int(scores.shape[0]), int(scores.shape[1])],
+        "score_shape": [int(canonical_scores.shape[0]), int(canonical_scores.shape[1])],
         "wall_time_s": round(time.perf_counter() - t_wall0, 4),
     }
 
@@ -737,16 +796,18 @@ def evaluate_ann_engine(
             }
             return out
 
-        # Stage B: clean online serving process (NO vectors_path passed!)
+        # Stage B: clean online serving process (NO vectors_path and NO gt_path!)
+        pred_indices_path = run_dir / "serve_pred_indices.npy"
         serve_cfg = {
             "engine_name": engine_name,
             "index_dir": str(index_dir),
             "query_vectors_path": str(query_vec_path),
-            "gt_path": str(gt_path),
+            "pred_indices_path": str(pred_indices_path),
             "k": int(k),
             "min_reps": int(min_reps),
             "fast_reps": int(fast_reps),
             "fast_threshold_s": float(fast_threshold_s),
+            "omp_threads": DEFAULT_FAISS_OMP_THREADS,
         }
         serve_res = _run_worker_subprocess(
             "serve", serve_cfg, work_dir=run_dir, timeout_s=timeout_s
@@ -771,6 +832,43 @@ def evaluate_ann_engine(
                 "feasible_qps": 0.0 if r_target is not None else None,
             }
 
+        # Parent-side isolated grading (P0-4): validate indices & compute Recall vs GT
+        if not pred_indices_path.is_file():
+            return {
+                "ok": False,
+                "status": "INVALID_OUTPUT",
+                "channel": "ann_semantic",
+                "dataset": bench_dir.name,
+                "engine": engine_name,
+                "params": build_res.get("params", {}),
+                "failed_stage": "grade",
+                "error": "serve_worker did not write pred_indices.npy",
+                "feasible": False if r_target is not None else None,
+                "feasible_qps": 0.0 if r_target is not None else None,
+            }
+        pred_indices = np.load(pred_indices_path)
+        valid_ok, valid_err = validate_pred_indices(
+            pred_indices,
+            n_queries=int(serve_res["n_queries"]),
+            k=int(k),
+            n_docs=int(build_res["n_docs"]),
+        )
+        if not valid_ok:
+            return {
+                "ok": False,
+                "status": "INVALID_OUTPUT",
+                "channel": "ann_semantic",
+                "dataset": bench_dir.name,
+                "engine": engine_name,
+                "params": build_res.get("params", {}),
+                "failed_stage": "grade",
+                "error": valid_err,
+                "feasible": False if r_target is not None else None,
+                "feasible_qps": 0.0 if r_target is not None else None,
+            }
+        gt_indices = np.load(gt_path)
+        recall_val = round(compute_recall_at_k(pred_indices, gt_indices, k=k), 6)
+
         result: dict[str, Any] = {
             "ok": True,
             "status": "OK",
@@ -790,6 +888,8 @@ def evaluate_ann_engine(
             "index_disk_bytes": build_res["index_disk_bytes"],
             # Stage B metrics
             "loaded_raw_vectors": serve_res["loaded_raw_vectors"],
+            "loaded_gt": serve_res.get("loaded_gt", False),
+            "omp_threads": serve_res.get("omp_threads"),
             "base_wset_mb": serve_res["base_wset_mb"],
             "after_load_rss_mb": serve_res["after_load_rss_mb"],
             "serving_end_rss_mb": serve_res["serving_end_rss_mb"],
@@ -799,8 +899,8 @@ def evaluate_ann_engine(
             "load_time_s": serve_res["load_time_s"],
             "avg_search_s": serve_res["avg_search_s"],
             "effective_qps": serve_res["effective_qps"],
-            "recall_at_10": serve_res["recall_at_10"],
-            "recall_at_k": serve_res["recall_at_k"],
+            "recall_at_10": recall_val if k == 10 else None,
+            "recall_at_k": recall_val,
             # Hard-gate scoring (populated when r_target is provided)
             "feasible": None,
             "feasible_qps": None,

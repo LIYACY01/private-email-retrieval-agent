@@ -1,6 +1,6 @@
-# SPEC.md (v0.2) — 私有邮件检索系统 Agent（任务 4.1）
+# SPEC.md (v1.0) — 私有邮件检索系统 Agent（任务 4.1）
 
-> **状态**：`v0.2（Gate 1 独立盲审修订定稿，Phase 0 冻结）`；场景 C 在线内存上限 `M_limit` 与各场景 `Oracle_Best_Feasible_QPS` 将在 Phase 1 跑完 5 引擎实测基线后回填升级为 `v1.0`。
+> **状态**：`v1.0（Phase 1 实测校准定稿 + Claude Sonnet 5.5 & DeepSeek Pro 双模型文献交叉审计合入，已锁死 v1-engines）`。
 > **对应课程要求**：《机器学习理论》期末报告任务 4.1（截止 **2027-01-12**；核心算法设计或分析 ≥ 5 页；提交 Word/PDF + 完整可复现代码）。
 
 ---
@@ -12,18 +12,19 @@
 
 ```text
 Profile（数据体检）→ Route/Propose（算法与超参决策）→ CodeGen（生成可执行检索程序）
-→ Isolated Verify（AST 白名单校验 + 双阶段子进程实测与硬门槛打分）
-→ Diagnose/Retry（内循环修错 / 外循环调参或换算法，≤5轮）
-→ Report（输出 Top-K 业务命中表 + 性能/聚类可视化图表）
+→ Isolated Verify（严格 AST 白名单校验 + 双阶段隔离子进程实测 + 父进程独立打分）
+→ Diagnose/Retry（metric-only 反馈：内循环修错 / 外循环调参或换算法，≤5轮，保留 best-so-far）
+→ Report（输出 Top-K 业务命中表 + 性能/成本/聚类可视化图表）
 ```
 
 ### 1.2 明确不做什么（Non-Goals）
 - **不微调/不自训练大模型**：Embedding 固定使用预训练 `BAAI/bge-small-en-v1.5`（RTX 4060 FP16 推理）；Agent 大脑通过 OpenAI 兼容接口调用现成云端 API 或本地 Ollama 模型。
-- **不引入重型 Agent 框架**：不使用 LangChain / LlamaIndex / AutoGen，纯 Python 实现状态机以便精确消融。
+- **不引入重型 Agent 框架 / 多 Agent 拆分 / 树搜索**：不使用 LangChain / LlamaIndex / AutoGen，不将 Diagnoser 与 Proposer 拆为多 LLM，不做完整 AIDE 树搜索（用宿主确定性 `best-so-far` 覆盖核心收益）。
 - **不开发前端 Web UI / 移动端界面**：交付物为 CLI 程序、Markdown/PNG 图文报告与学术论文 PDF/Word。
-- **1 月 12 日前不集成 Chroma DB / Yankee AI**：仅在 `src/engines/base.py` 预留 `BaseEngine` 插件接口，留待后续扩展适配其他向量数据库。
+- **1 月 12 日前不集成 Chroma DB / Yankee AI / AutoFaiss**：仅在 `src/engines/base.py` 预留 `BaseEngine` 插件接口供后续扩展；非 LLM 规则基线采用 20 行轻量启发式规则表实现。
 - **不向云端上传原始邮件正文**：发给云端 LLM 的仅包含统计画像 `DataProfile` JSON、约束条件与执行指标/报错摘要，原始邮件与向量库全程留在本地。
-- **不做 OS 级容器沙箱**：本机可信实验环境下采用「严格 AST Import 白名单 + 超时隔离子进程 + 独立临时工作目录」防止生成代码误操作，如实声明安全边界，不夸大为多租户容器隔离。
+- **Agent 决策空间聚焦通道 1（向量 ANN）**：本实验 Agent 的自动选型与代码生成范围限定为资源约束下的向量 ANN 索引（`exact` / `hnsw` / `ivf_flat` / `ivf_pq` / `ivf_sq8`）；通道 2（`bm25_hybrid` + 元数据预过滤）作为确定性业务能力验证（报告表 1），不在 LLM 自由写码决策空间内（诚实披露范围边界，不越界宣称）。
+- **不做 OS 级容器沙箱与并发压测**：本机可信实验环境下采用「严格 AST 白名单 + 父子进程 GT 隔离 + 超时隔离子进程」，如实声明安全边界；吞吐指标为 200 条批查询均值延迟倒数（`effective_qps`），非多客户端并发压测。
 
 ---
 
@@ -31,160 +32,134 @@ Profile（数据体检）→ Route/Propose（算法与超参决策）→ CodeGen
 
 | 目录 | 职责 | 进 Git / 提交打包 |
 | :--- | :--- | :--- |
-| `src/` | 核心源码：`profiler.py`、`engines/`、`evaluator.py`、`agent_loop.py`、`reporter.py` | ✅ |
+| `src/` | 核心源码：`profiler.py`、`engines/`、`evaluator.py`、`baselines/`（非 LLM 对照）、`agent_loop.py`、`reporter.py` | ✅ |
 | `scripts/` | 入口脚本：`prepare_data.py`、`run_baselines.py`、`run_agent.py`、`run_experiments.py` | ✅ |
 | `tests/` | 单元与契约测试（`pytest`） | ✅ |
 | `outputs/` | 小体积实验产物：`baselines/`、`runs/`（轨迹 JSON）、`figures/`（300 DPI PNG/PDF）、`reports/` | ✅ |
 | `report/` | 6–8 页中文期末报告源码与最终 PDF/Word | ✅ |
-| `.local_data/` | 原始 Enron 数据、冻结基准快照（`benchmarks/3k`, `30k`）、临时索引与运行工作目录 | ❌（`.gitignore` 排除） |
+| `.local_data/` | 原始 Enron 数据、冻结基准快照（`benchmarks/enron_3k`, `enron_30k`）、临时索引与运行工作目录 | ❌（`.gitignore` 排除） |
 
-> **硬件口径唯一性**：所有向量化、5 引擎基准与 Agent 实测**一律在同一台 GPU 实验主机（i9-13900HX + 15.8 GB RAM + RTX 4060 8 GB, Python 3.12 + CUDA 13.0）上运行**，严禁跨不同硬件混比耗时、QPS 或内存数据。
+> **硬件口径唯一性**：所有向量化、6 引擎基准与 Agent 实测**一律在同一台 GPU 实验主机（i9-13900HX + 15.8 GB RAM + RTX 4060 8 GB, Python 3.12 + CUDA 13.0）上运行**，严禁跨不同硬件混比耗时、QPS 或内存数据。
 
 ---
 
-## 3. 固定基准数据集与真值契约（Control）
+## 3. 固定基准数据集与真值契约（Control，Phase 1 已冻结）
 
-1. **数据源、去重与冻结清单（Enron Email Dataset）**：
-   - `scripts/prepare_data.py` 必须将原始数据源 URL、版本、原始文件 SHA256、清洗/去重规则（按 `(subject, body_prefix_200)` 精确去重，过滤有效正文 `< 30` 字符的空/垃圾邮件，正文截断至前 `1,500` 字符以匹配 `bge-small-en-v1.5` 512-token 窗口）与冻结快照 SHA256 一并写入 `outputs/baselines/data_manifest.json`。
-   - 解析保留字段：`doc_id`（int, `0..N-1`）、`sender`、`date`（ISO `YYYY-MM-DD` 或空）、`subject`、`body`、`text_for_embed`。
-   - **正式实验规模固定为两档只读快照**（`seed = 42` 确定性划分；Phase 0 冒烟中测算的 50k 仅作算力外推参考，不纳入正式实验）：
+1. **数据源、去重与冻结清单（CMU Enron Email Corpus, Klimt & Yang 2004）**：
+   - 原始归档 `517,401` 封流式清洗（0 解析错，过滤 `< 30` 字符短正文 `11,498` 封，按 `(subject, body_prefix_200)` 精确去重 `267,497` 封，保留 `238,406` 封），原始文件及全部冻结快照 SHA256 已固化于 `outputs/baselines/data_manifest.json`。
+   - **正式实验规模固定为两档只读快照**（`seed = 42` 确定性划分；Phase 0 冒烟中测算的 50k 仅作算力外推参考）：
      - 先留出 `500` 封 **Holdout 邮件**（不入检索库）；
-     - **`enron_3k`**：`N = 3,000` 封（场景 A）；
+     - **`enron_3k`**：`N = 3,000` 封（场景 A，为 `enron_30k` 前缀子集）；
      - **`enron_30k`**：`N = 30,000` 封（场景 B、C）。
 2. **向量与距离度量统一**：
-   - Embedding 模型固定 `BAAI/bge-small-en-v1.5`（384 维，RTX 4060 FP16 推理，导出 `float32` 后执行严格 **L2 单位归一化** $\|x\|_2 = 1$）。
-   - **全部 4 个 FAISS 向量引擎统一使用 L2 度量**（`IndexFlatL2`、`IndexHNSWFlat(d, M)`、`IndexIVFFlat(..., METRIC_L2)`、`IndexIVFPQ(..., METRIC_L2)`）。数学依据：单位球面上 $\|x - y\|_2^2 = 2 - 2\langle x, y\rangle$，最小化 L2 距离与最大化余弦相似度完全等价，且规避 FAISS `IndexHNSWFlat` 内积建图的图连通性退化问题。对外展示的语义相似度统一换算为 $\cos = 1 - d_{L2}^2 / 2$。
-3. **两套 Query 集与真值分离（冻结构造规则）**：
-   - **主通道——语义评测集（`queries_semantic.json`，200 条）**：
-     - **确定性构造规则**：从 500 封 Holdout 邮件中按 `seed = 42` 抽取 200 封（过滤无主题或首段 `< 40` 字符者），确定性拼接 `Subject + 清洗后正文首段前 200 字符` 作为查询文本，冻结为只读 JSON 并记录 SHA256。
-     - **真值口径与锚定校验**：统一以 **`Exact Flat (IndexFlatL2)`** 在对应快照上的 Top-10 作为唯一 Ground Truth（`gt_semantic.npy`）。**明确声明：`Recall@10` 度量的是近似检索（ANN）相对暴力精确检索的召回率（遵循 `ann-benchmarks` 标准），而非人工相关性标注。** Phase 1 必须统计并报告 `GT Top-1` 余弦相似度分布（p25/p50/p75），验证 Holdout 查询在语料库中锚定良好（非脱锚噪声）。
-   - **专项通道——关键词与元数据业务集（`queries_keyword.json`，30 条）**：
-     - 由入库邮件确定性抽取含精确专有名词/编号/发件人/日期的 30 条真实查询，以规则精确匹配的相关文档 ID 集合为真值，**专门用于评估 `Exact` vs `BM25 Hybrid`（及元数据预过滤）的命中率与生成报告表 1**，绝不与纯向量真值混测。
+   - Embedding 模型固定 `BAAI/bge-small-en-v1.5`（384 维，RTX 4060 FP16 推理，导出 `float32` 严格 **L2 单位归一化** $\|x\|_2 = 1$）。
+   - **全部 5 个 FAISS 向量引擎统一使用 L2 度量**（`IndexFlatL2`、`IndexHNSWFlat(d, M)`、`IndexIVFFlat(..., METRIC_L2)`、`IndexIVFPQ(..., METRIC_L2)`、`IndexIVFScalarQuantizer(..., QT_8bit, METRIC_L2)`）。单位球面上 $\|x - y\|_2^2 = 2 - 2\langle x, y\rangle$，对外展示余弦相似度 $\cos = 1 - d_{L2}^2 / 2$。
+3. **两套 Query 集与真值分离**：
+   - **主通道——语义评测集（`queries_semantic.json`，200 条）**：由 Holdout 抽取 200 封确定性拼接 `Subject + 首段前 200 字符` 构造，以 **`Exact Flat (IndexFlatL2)`** Top-10 为唯一 Ground Truth（`gt_semantic.npy`）。**口径声明**：`Recall@10` 为近似检索（ANN）相对暴力精确检索的召回率（`ann-benchmarks` 标准），非人工相关性标注。实测锚定分布良好：`enron_3k` GT Top-1 余弦 `p25/p50/p75 = 0.7487 / 0.7807 / 0.8185`；`enron_30k` 为 `0.7834 / 0.8104 / 0.8543`。
+   - **专项通道——关键词与元数据业务集（`queries_keyword.json`，30 条）**：`id_code: 10` + `rare_term: 10` + `metadata_filter: 10`（5 sender + 5 date_range），专用于验证 `Exact` vs `BM25 Hybrid`（及元数据过滤）与生成表 1，绝不与通道 1 混测。
 
 ---
 
-## 4. 模块接口契约（4 个核心模块）
+## 4. 模块接口契约（核心模块与 P0-4 防作弊加固）
 
 ### 4.1 `src/profiler.py`（确定性数据规律诊断器）
 函数签名：`profile_dataset(benchmark_dir: Path, sample_pairs: int = 2000, seed: int = 42) -> dict`
 
-输出 `DataProfile` JSON 必须包含以下字段及精确定义：
-```json
-{
-  "dataset_name": "enron_30k",
-  "n_docs": 30000,
-  "dim": 384,
-  "raw_vectors_mb": 43.95,
-  "avg_chars": 920.5,
-  "p50_chars": 680.0,
-  "p95_chars": 1500.0,
-  "id_code_density": 0.042,
-  "metadata_completeness": {"sender": 0.99, "date": 0.99, "subject": 0.96},
-  "pca_var_ratio_top16": 0.41,
-  "pca_var_ratio_top64": 0.76,
-  "est_intrinsic_dim_90pct": 128,
-  "sample_cosine_p50": 0.51,
-  "sample_cosine_p90": 0.67,
-  "sample_cosine_std": 0.09
-}
-```
-- **`est_intrinsic_dim_90pct` 精确定义**：按 `seed = 42` 抽取 `min(N, 5000)` 条 L2 归一化向量执行全量 PCA，取累计解释方差比首次 `>= 0.90` 对应的最小主成分数 `k`。
-- **`id_code_density` 精确定义**：在全部（或抽样 3,000 封）清洗文本中，空白分词后命中正则 `r"\b(?:[A-Z]{2,}-\d+|\d{4,}|[A-Z0-9]{2,}\d+[A-Z0-9-]*)\b"`（精确编号/长数字/混合单号）的词数占总词数的比例。
-- 同时支持将分布诊断图保存至指定路径（正文长度直方图、PCA 累计方差曲线、抽样余弦相似度分布图）。
+核心实测基准特征（`enron_3k` / `enron_30k`）：
+- `raw_vectors_mb`: `4.39` / `43.95 MB`
+- `id_code_density`: `0.0253` / `0.0247`（匹配精确编号/长数字正则占比）
+- `est_intrinsic_dim_90pct`: `211` / `217`（抽样 `min(N, 5000)` 向量 PCA 累计解释方差首次 `>= 0.90` 所需维度——高内在维度直接解释了低 `m` PQ 压缩损失剧烈）
+- `pca_var_ratio_top16`: `0.3386` / `0.3363`；`top64`: `0.6119` / `0.6065`
+- `sample_cosine p50/p90/std`: `0.6557/0.7482/0.0740`（3k）vs `0.6543/0.7413/0.0732`（30k）
 
-### 4.2 `src/engines/`（可插拔检索引擎）
-`src/engines/base.py` 定义抽象基类 `BaseEngine`：
-- `name: str`（首期限定：`exact`、`bm25_hybrid`、`hnsw`、`ivf_flat`、`ivf_pq`；预留后续扩展如 `chroma` / `ivf_sq8`）
-- `build(self, vectors: np.ndarray, docs: list[dict] | None, params: dict) -> float`（返回建库耗时秒；`bm25_hybrid` 要求 `docs` 非空，否则抛 `ValueError`）
-- `save(self, path: Path) -> int`（序列化写入目录/文件，返回总字节数；`bm25_hybrid` 必须连同分词语料/BM25 统计结构一并持久化）
-- `load(self, path: Path) -> None`（从磁盘加载索引，仅在在线查询子进程中调用）
-- `search(self, query_vectors: np.ndarray, query_texts: list[str] | None, k: int = 10) -> tuple[np.ndarray, np.ndarray]`（返回 `(scores, doc_indices)`，形状 `(Q, k)`：向量引擎的 `scores` 为余弦相似度，`bm25_hybrid` 的 `scores` 为 RRF 融合得分）
+### 4.2 `src/engines/`（6 个可插拔检索引擎）
+`src/engines/base.py` 定义抽象基类 `BaseEngine`（`build / save / load / search`，内置 `PyCallbackIOWriter/Reader` 支持 Windows Unicode 路径流式读写；预留 `ChromaEngine` 扩展位）：
 
-关键超参契约：
-- `exact`：`{}`
-- `bm25_hybrid`：`{"candidate_k": 50, "rrf_k": 60, "fusion": "rrf"}`（向量 `IndexFlatL2` + `BM25Okapi` RRF 融合，可选 `sender`/`date_range` 元数据预过滤）
-- `hnsw`：`{"M": int, "efConstruction": int, "efSearch": int}`
-- `ivf_flat`：`{"nlist": int, "nprobe": int}`
-- `ivf_pq`：`{"nlist": int, "m": int, "nbits": int, "nprobe": int}`（要求 `384 % m == 0`，默认 `nbits = 8`）
+| 引擎名 | 归属通道 | 底层实现 | 超参契约 |
+| :--- | :--- | :--- | :--- |
+| `exact` | 通道 1 & 2 | `faiss.IndexFlatL2` | `{}` |
+| `hnsw` | 通道 1 | `faiss.IndexHNSWFlat` | `{"M": int, "efConstruction": int, "efSearch": int}` |
+| `ivf_flat` | 通道 1 | `faiss.IndexIVFFlat` | `{"nlist": int, "nprobe": int}` |
+| `ivf_pq` | 通道 1 | `faiss.IndexIVFPQ` | `{"nlist": int, "m": int, "nbits": int, "nprobe": int}`（`384 % m == 0`） |
+| **`ivf_sq8`** | **通道 1**（v1.0 正式升格） | **`faiss.IndexIVFScalarQuantizer (QT_8bit)`** | **`{"nlist": int, "nprobe": int}`** |
+| `bm25_hybrid` | 通道 2 专项 | `IndexFlatL2 + BM25Okapi (RRF)` | `{"candidate_k": 50, "rrf_k": 60, "fusion": "rrf"}`（支持 `sender`/`date` 预过滤） |
 
-### 4.3 `src/evaluator.py`（双通道 + 双阶段独立子进程评测器）
-> **核心工程设计**：FAISS 在 C++ 堆分配内存，Python `tracemalloc` 不可见；且 `IVF-PQ` 离线 `train()` 期间多线程聚类会产生瞬时内存尖峰。评测器严格分为**两条通道**，且每轮评测拆为**两个独立 `subprocess`**（每进程超时默认 `60s`）：
+### 4.3 `src/evaluator.py`（双通道 + 双阶段隔离 + P0-4 防作弊加固）
+- **通道 1（主 ANN 评测：200 条语义 Query × `{exact, hnsw, ivf_flat, ivf_pq, ivf_sq8}`）**：
+  1. **Stage A（离线建库子进程 `build_worker`）**：加载 `vectors.npy` → `build()` → `save(tmp_index)` → 记录 `build_time_s`、`build_peak_wset_mb`、`index_disk_mb` → 退出释放全部 C++ 堆内存。
+  2. **Stage B（在线服务子进程 `serve_worker`）**：干净 Python 进程，**结构性禁止传入 `vectors_path` 且禁止传入 `gt_path`**（彻底隔离真值，符合 ABC Outcome Validity / $\tau$-bench 分离 Grader 原则）；固定 `faiss.omp_set_num_threads(8)` 抑制多核调度方差；用无关随机单位向量预热 1 轮；`rep=0` 按原始顺序跑出 `pred_indices.npy` 落盘，后续 `reps` 每轮**随机打乱 Query 行序并拷贝新数组**（防止字典/内存缓存作弊）；汇报 `effective_qps`、`serving_peak_wset_mb`（**主门控指标**）、`serving_wset_delta_mb`、`index_disk_mb`。
+  3. **父进程独立打分（Grader）**：读取 `pred_indices.npy`，先校验严格合法性（形状 `(Q, k)`、所有 ID `∈ [0, N)` 拒收 `-1` 占位、单行无重复 ID，违规判 `INVALID_OUTPUT` → `SYNTAX_OR_API_ERROR`），再与 `gt_semantic.npy` 算 `recall_at_10` 与 `FeasibleQPS`。
+- **通道 2（专项关键词/元数据评测：30 条 Query × `exact` vs `bm25_hybrid`）**：实测 `enron_3k` `9/30 → 30/30`、`enron_30k` `9/30 → 30/30`（`0` 过滤违规），单独汇报，绝不混入通道 1。
 
-- **通道 1（主 ANN 向量评测：200 条语义 Query × `exact / hnsw / ivf_flat / ivf_pq`）**：
-  1. **Stage A（离线建库子进程 `build_worker`）**：加载 `vectors.npy` → `build()` → `save(tmp_index)` → 记录 `build_time_s`、`build_peak_wset_mb`、`index_disk_mb` → 退出释放内存。
-  2. **Stage B（在线服务子进程 `serve_worker`）**：干净 Python 进程，**绝不加载原始 `vectors.npy`**；先测 `base_wset_mb`（加载 `numpy + faiss` 后的工作集底噪）→ `load(tmp_index)` → 加载 `queries_semantic_vec.npy` → 预热 1 轮后执行重复计时检索（`reps = 5`，若单次 `< 0.05s` 自动增至 `reps = 20`）→ 汇报：
-     - `recall_at_10`（相对 `gt_semantic.npy` 的 ANN 召回率）
-     - `effective_qps`（`len(queries) / avg_search_s`，明确口径为 **200 条批查询均值延迟倒数**，非并发压测 QPS）
-     - **`serving_peak_wset_mb`**（Windows `psutil.Process.memory_info().peak_wset / 1024^2`，**作为在线内存主门控指标**）
-     - **`serving_wset_delta_mb`**（检索结束工作集 `rss - base_wset_mb`，Windows 语义下即工作集增量，作辅助诊断）
-     - `index_disk_mb`（序列化体积，交叉核验索引真实大小）
-
-- **通道 2（专项关键词/元数据业务评测：30 条专项 Query × `exact` vs `bm25_hybrid`）**：
-  - 独立评估精确关键词/编号/元数据过滤的 Top-10 命中率（`keyword_hit_at_10`）与查询耗时，专门输出报告表 1 与 BM25 对比结论，**不与通道 1 的纯向量引擎混比在线内存或语义 Recall**。
-
-**硬底线门控得分（Feasible QPS，适用于通道 1）**：
+**硬底线门控得分（Feasible QPS，通道 1）**：
 $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{Recall@10} \ge R_{\text{target}} \ \land\ \text{serving\_peak\_wset\_mb} \le M_{\text{limit}} \ \land\ \text{build\_time\_s} \le B_{\text{limit}} \\ 0, & \text{otherwise} \end{cases}$$
-*(无建库耗时硬限制的场景设 $B_{\text{limit}} = +\infty$。)*
 
-### 4.4 `src/agent_loop.py`（自主纯 Python 状态机与受限执行器）
-1. **统一 LLM 接口**：使用 `openai` Python SDK（`base_url` / `api_key` / `model` 由 `.env` + CLI 参数注入，支持云端 API 与本地 Ollama 零改动切换）。
-2. **三种受控消融版本**：
-   - **`V0`（Baseline）**：仅给任务描述 + 约束条件 + 固定函数接口说明，**不给 `DataProfile`、无验证反馈重跑**（1 轮）。
-   - **`V1`（+ Profiler）**：在 V0 基础上喂入 `DataProfile` JSON，**无验证反馈重跑**（1 轮）。
-   - **`V2`（Full Agent）**：完整状态机（`Profile → Route → CodeGen → Isolated Verify → Diagnose/Retry`），上限 `max_rounds = 5` 轮：
-     - **内循环**：捕获静态白名单拒检、语法/API 报错或超时，截断回传关键 stderr traceback 令模型修复；
-     - **外循环**：代码跑通但 `Feasible QPS == 0`（或次优），回传精确指标差值（Recall 差值、在线峰值内存超限量、建库超时量）令其调参或切换算法族；
-     - **防死锁机制**：若连续 2 轮选择完全相同的算法族与参数，注入硬提示强制改变算法族或关键超参；
-     - **归因透明化**：日志与汇总表强制同时汇报 **V2 Round 1（`Pass@1`）与 Final（`Round <= 5`）** 及反馈引发的有效改参率，区分“单次命中”与“反馈修复增益”。
-3. **双模式 CodeGen 开关（`--codegen-mode free | template`）与严格 AST 白名单**：
-   - **`free`（默认主模式）**：LLM 生成仅包含 `build_index(vectors: np.ndarray) -> faiss.Index` 与 `search_index(index: faiss.Index, query_vectors: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]` 两个纯内存接口函数的 Python 代码（**磁盘读写与计时全部由宿主评测框架接管**）。执行前通过**严格 AST 白名单校验**：
-     - **仅允许导入**：`numpy`、`faiss`、`math`、`time`、`json`、`typing`、`collections`、`re`；
-     - **严格拒绝**：`os`、`sys`、`subprocess`、`socket`、`urllib`、`requests`、`shutil`、`pathlib`、`ctypes`、`importlib`、`pickle` 等一切系统/网络/文件模块，以及 `eval`/`exec`/`__import__`/`open`/`compile`/`globals`/`locals`/`getattr` 等高危调用；
-     - 通过校验后在独立临时工作目录（`.local_data/sandbox_tmp/`）下的超时隔离子进程（60s）中由宿主封装加载运行。
-   - **`template`（一级降级 & 对照模式）**：LLM 输出经 Pydantic 严格校验的结构化决策 JSON（`algorithm`、`params`、`reasoning`），由确定性代码模板渲染为完全遵循上述签名的独立 Python 脚本，再经同一条白名单与子进程评测链执行。
-4. **4 类互斥失败桶（按严格优先级唯一归类）**：
-   1. `SYNTAX_OR_API_ERROR`：AST 白名单拒检、语法/运行时异常、超时、函数签名缺失或返回形状错误；
-   2. `MEMORY_EXCEEDED`：执行成功，但 `serving_peak_wset_mb > M_limit`；
-   3. `RECALL_BELOW_TARGET`：执行成功且内存达标，但 `Recall@10 < R_target`；
-   4. `SUBOPTIMAL_PARAMS`：Recall 与内存达标，但满足以下任一条件：① 超出场景建库耗时限制（`build_time_s > B_limit`，如场景 A 误用重型建库索引）；或 ② `Feasible QPS < 0.50 × Oracle_Best_Feasible_QPS`。仅当 `Oracle_Best_Feasible_QPS > 0` 时启用比例判据（Phase 1 校准强制保证各场景 `Oracle > 0`，否则回退为绝对 QPS 门槛）；全部达标记为 `SUCCESS`。
-5. **轨迹落盘（`outputs/runs/<exp_id>.json`）**：每条实验完整记录模型名、版本（V0/V1/V2）、模式（free/template）、场景、每轮 `prompt_tokens` / `completion_tokens` / 耗时 / 生成代码或决策 / 评测指标 / 失败桶 / 最终胜出轮次。
-
-### 4.5 `src/reporter.py`（图文结果自动生成器）
-- 单次一键运行：输出 `outputs/reports/<run_id>.md`，内嵌业务 Top-K 命中结果表（排名、相似度/得分、日期、发件人、主题、命中片段）与命中邮件时间线 / PCA 语义聚类散点图（300 DPI PNG）。
-- 批量实验汇总：自动读取 `outputs/baselines/` 与 `outputs/runs/` 生成报告必备 3 图 2 表（架构图、帕累托前沿 + V2 迭代缩放图、4 类失败桶拆解图、业务命中表、综合评测总表）。
+### 4.4 `src/agent_loop.py`（自主纯 Python 状态机、受限执行器与非 LLM 对照）
+1. **统一 LLM 接口**：`openai` Python SDK（`base_url` / `api_key` / `model` 由 `.env` + CLI 注入）。
+2. **受控消融与强非 LLM 基线（对标 Princeton *AI Agents That Matter* & *AIDE*）**：
+   - **`V_const`（常数策略基线，零成本查表）**：always-Exact / always-HNSW / always-IVF-Flat，直接查 `pareto_*.json` 验证平凡捷径得分。
+   - **`V_rand5`（离线随机搜索 5 次基线，零成本蒙特卡洛）**：从 Phase 1 候选网格随机无放回抽 5 个配置取 `best-so-far`，重复 1,000 次得期望达标率与 Feasible QPS（报告显式声明候选网格由本文定义）。
+   - **`V_rule`（20 行确定性专家规则表，零成本）**：`src/baselines/rule_router.py`（按 `N` / `M_limit` / `B_limit` 启发式路由；报告诚实标注为**同源事后专家规则上界**，用以界定「何时规则足够、何时需要 LLM Agent 自由写码与自修正」）。
+   - **`V0`（LLM Baseline）**：仅给任务目标 + 约束 + 统一引擎菜单（含 `ivf_sq8`）+ 固定函数签名，无 `DataProfile`、无反馈（1 轮）。
+   - **`V1`（LLM + Profiler）**：在 V0 上增加 `DataProfile` JSON（1 轮）。
+   - **`V1-resample×5`（等预算无反馈对照）**：与 V1 相同输入，独立无反馈采样 5 次（`temperature > 0`）取 `best-so-far`——用 **`V2 − V1-resample×5`** 干净剥离“反馈闭环本身的净增益”与“多试 5 次的抽奖红利”。
+   - **`V2`（Full Agent）**：完整状态机（`Profile → Route → CodeGen → Isolated Verify → Diagnose/Retry`，`max_rounds = 5`）：
+     - **AIDE 式确定性交付规则**：首次命中 `SUCCESS` 立即提前终止；若 5 轮未提前终止，交付历史已验证 **`FeasibleQPS` 最高的一轮（`best-so-far`）**，日志同时记录 `final_best`、`final_last` 与回退率（成功后又变差的比例）；
+     - **Metric-Only 防泄底硬约束**：外循环反馈只允许包含「失败桶 + 数值差值（如 `serving_peak_wset_mb=102.1 > 70.0 MB`）+ 截断 traceback」，**严禁出现任何推荐引擎名**；任务 prompt 严禁包含场景→最优引擎映射列；V0/V1/V2 共享完全一致的候选引擎菜单，冻结后不得逐场景调词；
+     - **防死锁**：连续 2 轮输出相同算法族与参数时注入硬提示强制更改策略。
+3. **双模式 CodeGen（`--codegen-mode free | template`）与加固 AST 白名单**：
+   - **`free`（主模式）**：LLM 生成纯内存函数 `build_index(vectors)` 与 `search_index(index, query_vectors, k)`。执行前通过**严格 AST 白名单**：
+     - 仅允许导入：`numpy`、`faiss`、`math`、`time`、`json`、`typing`、`collections`、`re`；
+     - 严格拒绝系统/网络/文件模块（`os`/`sys`/`subprocess`/`socket`/`urllib`/`requests`/`shutil`/`pathlib`/`ctypes`/`importlib`/`pickle`）、高危内建（`eval`/`exec`/`__import__`/`open`/`compile`/`globals`/`locals`/`getattr`）、**一切文件 I/O 方法属性**（`load`/`save`/`fromfile`/`tofile`/`memmap`/`read_index`/`write_index`/`loadtxt`/`genfromtxt`）以及**一切以 `__` 开头的双下划线属性访问**（防 `__class__.__subclasses__` 逃逸）。
+   - **`template`（一级降级 & 能力下限对照模式）**：LLM 输出经 Pydantic 校验的结构化决策 JSON（`algorithm ∈ {exact, hnsw, ivf_flat, ivf_pq, ivf_sq8}`、`params`、`reasoning`），由确定性模板渲染为同等 Python 脚本走同一验证链。
+4. **4 类互斥失败桶（严格优先级）**：
+   1. `SYNTAX_OR_API_ERROR`（AST 拒检、语法/运行时异常、超时、返回值含 `-1`/越界/重复/形状错）；
+   2. `MEMORY_EXCEEDED`（执行成功但 `serving_peak_wset_mb > M_limit`）；
+   3. `RECALL_BELOW_TARGET`（内存达标但 `Recall@10 < R_target`）；
+   4. `SUBOPTIMAL_PARAMS`（Recall 与内存均达标，但 `build_time_s > B_limit` 或 `FeasibleQPS < 0.50 × Oracle_Best_Feasible_QPS`）；全部达标为 `SUCCESS`。
 
 ---
 
-## 5. 受控实验矩阵与场景契约
+## 5. 受控实验矩阵与 Phase 1 实测校准定稿（v1.0 冻结）
 
-### 5.1 三组严格互斥的冲突场景（v0.2 锁定维度，具体数值待 Phase 1 校准至 `v1.0`）
+### 5.1 三组冲突场景定稿（基于 `pareto_3k.json` 45 点、`pareto_30k.json` 61 点及 5× Stage B 稳定性复测）
 
-| 场景 | 基准快照 | `Recall@10` 门槛 | 在线峰值内存 `M_limit`（`serving_peak_wset_mb`） | 建库耗时 `B_limit` | 理论唯一最优引擎 | 设计意图 |
+| 场景 | 基准快照 | `R_target` | 在线峰值上限 `M_limit` | 建库上限 `B_limit` | 实测 `Oracle_Best_Feasible_QPS` & 可行集 | 设计意图与边界披露 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **场景 A（小规模冷启动高精度）** | `enron_3k` (3,000) | `>= 0.98` | 宽松（`v1.0` 校准） | **`<= 0.10s`** | **Exact Flat**（另由通道 2 专项验证 BM25 Hybrid） | 卡住冷启动建库开销，防止 HNSW 垄断 A/B，验证小样本资源敏感性 |
-| **场景 B（中大规模高召回）** | `enron_30k` (30,000) | `>= 0.92` | 宽松（保证 HNSW 可行） | 不限（`+inf`） | **HNSW**（合理 `M` / `efSearch`） | 验证 Agent 路由至图索引并优化有效 QPS 前沿 |
-| **场景 C（中大规模严苛内存）** | `enron_30k` (30,000) | `>= 0.85` | **严苛**（`v1.0` 校准为 `IVF-PQ < M_limit < HNSW`） | 不限（`+inf`） | **IVF-PQ**（校准优先级见下注） | 逼出初始内存超限告警，检验 V2 外循环诊断与降级换算法能力 |
+| **场景 A（小规模冷启动）** | `enron_3k` (3,000) | `>= 0.98` | **`120.0 MB`**（宽松，可行最大 `58.15 MB`） | **`<= 0.10s`** | **`26,541.59`**（`ivf_flat(nlist=64, nprobe=32)`）；`SUCCESS` 可行集（≥50% Oracle = `13,270.8`）：**`{ivf_flat, exact}`**（`exact=17,765.41` 为 Oracle 的 66.9%，均判 `SUCCESS`） | 检验冷启动建库预算下**避开重型建库索引**（HNSW 建库 `0.95–1.07s` 被干净拦截）；如实披露 `ivf_flat` 在 0.10s 内以更高 QPS 略超 `exact`，不倒推阈值凑唯一解 |
+| **场景 B（中大规模高召回）** | `enron_30k` (30,000) | `>= 0.92` | **`150.0 MB`**（宽松，17 个可行配置最大 `106.23 MB`） | `+inf` | **`25,270.87`**（`hnsw(M=16, efC=200, efS=64)`, `R=0.9230`, `peakB=102.12 MB`）；≥50% Oracle = `12,635.4` 仅调优得当的 **`hnsw`** 达标 | 检验中大规模高召回下路由至图索引并调优有效 QPS（`exact=1,111.6`、`ivf_flat≤3,990` 均落入 `SUBOPTIMAL_PARAMS`） |
+| **场景 C（中大规模严苛内存）** | `enron_30k` (30,000) | `>= 0.85` | **`70.0 MB`**（5× 复测验证见下表） | `+inf` | **`1,572.43`**（`ivf_sq8(nlist=128, nprobe=16)`, `R=0.8590`, `build=0.58s`, `peakB=64.87±0.06 MB`）；≥50% Oracle = `786.2` 仅 **`ivf_sq8`** 可行（`nlist=128/256, nprobe=16/32` 均过线） | 逼出默认 `hnsw`/`exact`/`ivf_pq` 内存超限告警，检验 V2 外循环诊断并切换至 **`ivf_sq8`**；披露高内在维（217）下 `ivf_pq(m≤96)` 全失败及“磁盘 11.4 MB 的 SQ8 在线内存反而比 4.4 MB 的 PQ 低 17.2 MB”的实测发现 |
 
-> **场景 C 实测校准优先级（锁死防漂移）**：Phase 1 在 `enron_30k` 实测完 5 引擎双阶段基线后，按以下唯一优先级在 `SPEC.md` v1.0 冻结场景 C 阈值并保证 `Oracle_Best_Feasible_QPS > 0`：① 优先调优 `IVF-PQ`（如 `m ∈ {32, 48, 64}`、`nprobe ∈ {16, 32, 64}`）使其达到 `Recall@10 >= 0.85`；② 若实测 `IVF-PQ` 无法在 30k 达到 `0.85`，则引入 FAISS 原生 `IVF-SQ8` 中间档（内存仅为 Flat 的 1/4、召回易达 `0.90+`）作为低内存最优引擎；③ 仅当前两步均不可行时才微调 `R_target`，并在 `v1.0` 与最终报告中完整披露。
+**场景 C `M_limit = 70.0 MB` 的 5× Stage B 稳定性实测证据（`enron_30k`）**：
 
-### 5.2 模型梯度与重复次数
-- **必做双模型**：① 云端强模型（OpenAI 兼容 API） vs ② 本地消费级 7B 模型（`qwen2.5-coder:7b`，RTX 4060 Q4 ~4.7 GB 显存；或套餐内强/弱双档）。
-- **可选加分第 3 档**：本地 3B（`qwen2.5-coder:3b`，~2.0 GB 显存）测 Capability Floor。
-- **重复次数**：全矩阵每格运行 **3 次**（汇报 Pass@1、最终达标率、Feasible QPS 均值/中位数、平均轮数、Token 消耗；报告中诚实说明小样本重复次数局限）。
+| 边界配置 | 5 次独立子进程 `serving_peak_wset_mb`（均值 ± 标准差 `[min, max]`） | `Recall@10` | `70.0 MB` 判定 |
+| :--- | :--- | :--- | :--- |
+| `ivf_sq8 (nlist=128, nprobe=16)` | **`64.87 ± 0.06 MB`** `[64.76, 64.93]` | `0.8590` | ✅ 稳定通过（余量 `+5.1 MB`） |
+| `ivf_sq8 (nlist=128, nprobe=32)` | **`65.19 ± 0.52 MB`** `[64.82, 66.11]` | `0.9460` | ✅ 稳定通过（余量 `+3.9 MB`） |
+| `ivf_sq8 (nlist=128, nprobe=64)` | **`65.46 ± 0.11 MB`** `[65.29, 65.59]` | `0.9850` | ✅ 稳定通过（余量 `+4.4 MB`） |
+| `ivf_pq (nlist=64, m=128, nprobe=64)` | **`74.58 ± 0.21 MB`** `[74.32, 74.90]` | `0.8560` | ❌ 稳定拦截（超出 `+4.6 MB`） |
+| `ivf_pq (nlist=128, m=128, nprobe=64)` | **`82.76 ± 0.21 MB`** `[82.47, 83.03]` | `0.8525` | ❌ 稳定拦截（超出 `+12.8 MB`） |
+| `exact {}` | **`96.79 ± 0.13 MB`** `[96.60, 96.97]` | `1.0000` | ❌ 稳定拦截（超出 `+26.8 MB`） |
+
+> 隔离带验证：`70.0 MB` 位于全部 `ivf_sq8` 最大值（`66.11 MB`）与全部非 SQ8 可行配置最小值（`74.32 MB`）正中，两侧均有 **> 7 倍标准差** 隔离带，无 OS 抖动误判风险。
+
+### 5.2 模型梯度、重复次数与可靠性指标（对标 Anthropic / $\tau$-bench）
+- **必做双模型**：① 云端强模型（OpenAI 兼容 API） vs ② 本地消费级 7B 模型（`qwen2.5-coder:7b`，RTX 4060 Q4 ~4.7 GB 显存；或套餐内强/弱双档）。可选加分第 3 档：本地 3B（`qwen2.5-coder:3b`）。
+- **重复次数与一致性汇报**：全矩阵每格运行 **`n_repeats = 3`**；强制并列汇报 **`pass@1`**（首轮通过率）、**`pass@3`**（3 次中至少 1 次成功）、**`pass^3`**（3 次全部 `SUCCESS` 的一致性率）、成功计数 `k/3`（附 Wilson 置信区间，不对 3 样本硬报 mean±std）、`FeasibleQPS`（`final_best` 与 `final_last`）以及 **Token 成本–成功率帕累托表**。
 
 ---
 
 ## 6. 硬验收标准（Acceptance Criteria）与止损线
 
-- [ ] **AC-1（基准冻结与可溯源）**：`enron_3k` 与 `enron_30k` 清洗、FP16 归一化向量、200 条确定性 Holdout 语义 Query（附 GT Top-1 余弦锚定分布报告）及 30 条关键词 Query 离线生成；`outputs/baselines/data_manifest.json` 完整记录原始源 URL/版本/哈希、去重参数与冻结快照 SHA256。
-- [ ] **AC-2（5 引擎单测与帕累托校准）**：`pytest tests/` 全绿；`enron_3k` / `enron_30k` 双阶段子进程基线全部跑通，清晰呈现出 A（Exact）/ B（HNSW）/ C（低内存量化）三组互斥最优前沿，且将校准后的 `M_limit` 与各场景 `Oracle_Best_Feasible_QPS > 0` 回写冻结进 `SPEC.md` v1.0。
-- [ ] **AC-3（BM25 专项通道有效）**：在通道 2 的 30 条关键词/精确编号/元数据 Query 上，实测验证 `bm25_hybrid` 相对纯向量 `exact` 的命中率优势并生成表 1 样例。
-- [ ] **AC-4（AST 白名单校验与双阶段隔离）**：`evaluator.py` 能准确拦截非法 import/高危调用/语法错/超时并归类 `SYNTAX_OR_API_ERROR`；双阶段子进程实测证明 `IVF-PQ` 在线峰值工作集（`serving_peak_wset_mb`）显著低于 `HNSW`。
-- [ ] **AC-5（Agent 闭环跑通）**：`scripts/run_agent.py` 在场景 A/B/C 各跑通至少 1 条完整 V2 轨迹（含场景 C 触发重试/换算法日志），并一键生成含 Top-K 表格与图表的可读报告。
-- [ ] **AC-6（受控矩阵冻结）**：完成全部实验矩阵并冻结 `outputs/runs/` 与 300 DPI 核心 3 图 2 表（同时汇报 V2 Pass@1 vs Final；如实记录负结果与 Capability Floor）。
+- [x] **AC-1（基准冻结与可溯源）**：`enron_3k` / `enron_30k`、`data_manifest.json`（含 CMU 原始 SHA256 与 GT Top-1 锚定分布）已冻结。
+- [x] **AC-2（6 引擎单测与帕累托校准）**：`pytest tests/` 全绿；`pareto_3k.json` (45 点) / `pareto_30k.json` (61 点) 与 5× Stage B 稳定性实测已完成，`SPEC.md` v1.0 阈值与 `Oracle > 0` 已锁定。
+- [x] **AC-3（BM25 专项通道有效）**：通道 2 实测 `bm25_hybrid` 在 3k/30k 均达 **`30/30`（100%，0 过滤违规）**，大幅超越纯向量 `exact`（`9/30`）。
+- [ ] **AC-4（AST 白名单 + P0-4 防作弊隔离）**：`evaluator.py` 父进程 GT 隔离、Query 重排防缓存、`-1`/重复校验与 `omp_threads` 固定已通过单测；Phase 2 `agent_loop.py` 严格 AST 白名单（含禁 I/O 与 `__` 双下划线）通过单测。
+- [ ] **AC-5（Agent 闭环 + 非 LLM 基线跑通）**：`V_const` / `V_rand5` / `V_rule` 与 `scripts/run_agent.py`（场景 A/B/C 各 ≥ 1 条完整 V2 轨迹）全部跑通并一键生成可读图文报告。
+- [ ] **AC-6（受控矩阵冻结）**：完成全矩阵（含 `V1-resample×5` 等预算对照）并冻结 `outputs/runs/` 与 300 DPI 核心 3 图 2 表（并列汇报 `pass@1`/`pass@3`/`pass^3`、`final_best`/`final_last` 与负结果）。
 - [ ] **AC-7（文数一致审计）**：Gate 3 独立审查逐项核对期末报告正文数字与 `outputs/` 原始 JSON，零幻觉、零文数不符。
 
 ### 止损与降级触发线
 1. **一级降级**：若本地 7B（或 3B）在 `free` 模式下语法/API 报错率 > 50%，保留该负结果作为 Capability Floor 论据，并同步启用 `--codegen-mode template` 跑完结构化路由对照组。
-2. **二级降级**：若时间紧张，砍掉第二模型，保留单主力模型跑全 3 场景 × V0/V1/V2 消融。
-3. **2027-01-04 终极止损**：若届时 Agent 闭环仍不稳定，直接将 Phase 1 产出的 Enron 向量库与 5 引擎完整帕累托基准切为 **任务 1.1（检索算法的深度探讨）** 交卷。
+2. **二级降级**：若时间紧张，砍掉第二模型，保留单主力模型跑全 3 场景 × `V_rule/V0/V1/V1-resample×5/V2`。
+3. **2027-01-04 终极止损**：若届时 Agent 闭环仍不稳定，直接将 Phase 1 产出的 Enron 向量库与 6 引擎完整帕累托基准切为 **任务 1.1（检索算法的深度探讨）** 交卷（**当前已 100% 锁死**）。
