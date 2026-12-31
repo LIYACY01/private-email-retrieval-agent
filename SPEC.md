@@ -1,6 +1,6 @@
-# SPEC.md (v1.0.1) — 私有邮件检索系统 Agent（任务 4.1）
+# SPEC.md (v1.0.2) — 私有邮件检索系统 Agent（任务 4.1）
 
-> **状态**：`v1.0.1（Phase 1 实测校准定稿 + 双模型文献交叉审计合入 + 锁定三档模型对比矩阵：本地 3B / 本地 7B / 云端强模型）`。
+> **状态**：`v1.0.2（Phase 1 实测校准定稿 + 双模型文献交叉审计合入 + 三档模型对比矩阵 + 关卡 2 锁死 1D 上下文管理与 2B 异常分层/断点续跑）`。
 > **对应课程要求**：《机器学习理论》期末报告任务 4.1（截止 **2027-01-12**；核心算法设计或分析 ≥ 5 页；提交 Word/PDF + 完整可复现代码）。
 
 ---
@@ -105,8 +105,15 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
    - **`V1-resample×5`（等预算无反馈对照）**：与 V1 相同输入，独立无反馈采样 5 次（`temperature > 0`）取 `best-so-far`——用 **`V2 − V1-resample×5`** 干净剥离“反馈闭环本身的净增益”与“多试 5 次的抽奖红利”。
    - **`V2`（Full Agent）**：完整状态机（`Profile → Route → CodeGen → Isolated Verify → Diagnose/Retry`，`max_rounds = 5`）：
      - **AIDE 式确定性交付规则**：首次命中 `SUCCESS` 立即提前终止；若 5 轮未提前终止，交付历史已验证 **`FeasibleQPS` 最高的一轮（`best-so-far`）**，日志同时记录 `final_best`、`final_last` 与回退率（成功后又变差的比例）；
-     - **Metric-Only 防泄底硬约束**：外循环反馈只允许包含「失败桶 + 数值差值（如 `serving_peak_wset_mb=102.1 > 70.0 MB`）+ 截断 traceback」，**严禁出现任何推荐引擎名**；任务 prompt 严禁包含场景→最优引擎映射列；V0/V1/V2 共享完全一致的候选引擎菜单，冻结后不得逐场景调词；
+     - **Metric-Only 防泄底硬约束**：外循环反馈只允许包含「失败桶 + 数值差值（如 `serving_peak_wset_mb=102.1 > 70.0 MB`）+ 精简结构化报错（≤600 字符）」，**严禁出现任何推荐引擎名**；任务 prompt 严禁包含场景→最优引擎映射列；V0/V1/V2 共享完全一致的候选引擎菜单，冻结后不得逐场景调词；
      - **防死锁**：连续 2 轮输出相同算法族与参数时注入硬提示强制更改策略。
+   - **上下文管理（`1D`：AIDE 式无状态滚动账本，对标 JetBrains *The Complexity Trap*）**：
+     - 全量轨迹（每轮完整代码、原始回复、完整 traceback、`reasoning_tokens`）全部外置落盘至 `outputs/runs/`，不回传模型；
+     - 每轮独立重组固定 4 区块上下文（控长在 `~1,500–2,500` tokens，适配本地 3B/7B `num_ctx=8192`）：① 固定系统底板与约束/`DataProfile`；② 前 `1..t-2` 轮压缩为 **1 行 1 轮结构化尝试账本**（`Round | 声明策略 | 失败桶 | Recall | 内存MB | 建库s | QPS`）；③ 仅保留最近 1 轮（`t-1`）完整代码与 ≤600 字符精简报错/差值；④ 当前 `best-so-far` 锚点（若有）及防死锁提示（若触发）；严禁回传 `reasoning_tokens`。
+   - **异常分层与轻量断点续跑（`2B + 断点续跑`）**：
+     - **瞬态基建异常（`INFRA_ERROR`，不扣 5 轮预算、不计入模型能力分母）**：HTTP 429/5xx、网络超时、Ollama 连接/冷启动超时由 Harness 静默执行指数退避 + 抖动重试（最多 3 次，如 `2s → 5s → 10s`）；3 次全挂则标记 `INFRA_ERROR` 安全中止待补跑；
+     - **模型能力与语义异常（扣 1 轮，归入 `SYNTAX_OR_API_ERROR`）**：空输出/`finish_reason=="length"`（统一配 `max_tokens=4096` 防止 `deepseek-flash` 思考耗尽正文）、代码块/Pydantic JSON 解析失败、AST 违规、子进程崩溃/60s 超时、`INVALID_OUTPUT`，统一格式化为简短结构化反馈（≤600 字符）回传模型自修；
+     - **断点续跑**：每条 run 完成（非 `INFRA_ERROR`）即原子落盘 JSON，批量实验重启自动跳过已成功落盘的格子。
 3. **双模式 CodeGen（`--codegen-mode free | template`）与加固 AST 白名单**：
    - **`free`（主模式）**：LLM 生成纯内存函数 `build_index(vectors)` 与 `search_index(index, query_vectors, k)`。执行前通过**严格 AST 白名单**：
      - 仅允许导入：`numpy`、`faiss`、`math`、`time`、`json`、`typing`、`collections`、`re`；

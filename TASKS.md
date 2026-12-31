@@ -56,7 +56,12 @@
 
 ## Phase 2：自主 Agent 状态机与图文报告器（Day 5–7：12/31–01/02）
 
-- [ ] **T2.1 配置三档 Agent 大脑接入（方案 B：`qwen2.5-coder:3b` + `qwen2.5-coder:7b` + 云端强模型）** — 本地 Ollama `3b`/`7b` 权重已就绪，验证 `http://127.0.0.1:11434/v1` 双本地模型与 `.env` 云端 API 连通性冒烟（两本地模型串行切换防 8 GB 显存撞车）。
+- [x] **T2.1 配置三档 Agent 大脑接入（方案 B：`qwen2.5-coder:3b` + `qwen2.5-coder:7b` + 云端 `deepseek-flash`）**
+  - 本地两档模型（Ollama `0.40.26`，RTX 4060 Laptop 8 GB，`num_ctx=8192`，`Q4_K_M`，经 OpenAI 兼容接口 `http://127.0.0.1:11434/v1` 串行卸载实测）：
+    - `qwen2.5-coder:3b`（`2.1 GB`）：`100% GPU`，`41.5 tok/s`（冷启动 `load_s=29.47s`），VRAM `3,165 / 4,792 MiB`，冒烟返回 `'OK'`。
+    - `qwen2.5-coder:7b`（`4.7 GB`）：`100% GPU`，`51.4 tok/s`（热加载 `load_s=3.49s`），VRAM `5,769 / 2,188 MiB`，冒烟返回 `'OK'`。
+  - 云端强模型：`.env` 已配置（`.gitignore` 排除，零密钥入库），`https://api.deepseek.com/v1` 返回可用模型 `['deepseek-flash', 'deepseek-v4-pro']`，锁定 `LLM_MODEL=deepseek-flash`，实测冒烟返回 `'OK'`（`latency=0.39s`，`prompt_tok=35`，`completion_tok=8`，含 `reasoning_tokens=6`）。
+  - **T2.2 关键避坑记录**：`deepseek-flash` 默认带 `reasoning_tokens`（计入 `max_tokens` / `completion_tokens`），极小 `max_tokens=16` 曾触发 `content=''` 空输出；T2.2 `agent_loop.py` 必须设充足 `max_tokens`（如 `2048–4096`）并在日志中单列 `reasoning_tokens`。
 - [ ] **T2.2 实现 `src/baselines/`（`V_const`/`V_rand5`/`V_rule` 非 LLM 对照）、`src/agent_loop.py`（V0/V1/V1-resample×5/V2 + `best-so-far` + metric-only 反馈 + 加固 AST 白名单 + free/template 双模式）与 `scripts/run_agent.py`**
   - 验收：4 类互斥失败桶、AST 防逃逸（含 `__` 与文件 I/O）及 `best-so-far` 逻辑单测通过；支持 CLI 一键跑通完整流程。
 - [ ] **T2.3 实现 `src/reporter.py`** — 自动生成 Top-K 命中表、时间线/PCA 散点图、汇总 3 图 2 表脚本与 `pass@1`/`pass@3`/`pass^3` + Token 经济帕累托汇总。
