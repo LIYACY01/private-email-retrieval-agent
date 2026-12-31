@@ -1,0 +1,457 @@
+{
+  "schema_version": "1.0",
+  "created_at_utc": "2026-12-31T08:54:55.718093+00:00",
+  "baselines": [
+    "V_const",
+    "V_rand5",
+    "V_rule"
+  ],
+  "grid_source": "phase1_pareto_grid",
+  "grid_disclosure": "Candidate grid is defined by Phase 1 Pareto sweep (SPEC.md 4.4).",
+  "disclosures": {
+    "V_const": "Constant-policy lookup over the frozen Phase 1 Pareto grid.",
+    "V_rand5": "Offline random search over the same Phase 1 candidate grid.",
+    "V_rule": "post_hoc_expert_heuristic_upper_bound"
+  },
+  "n_trials": 1000,
+  "k_draws": 5,
+  "seed": 42,
+  "scenarios": {
+    "A": {
+      "scenario": {
+        "label": "small_cold_start",
+        "dataset": "enron_3k",
+        "benchmark_relpath": ".local_data/benchmarks/enron_3k",
+        "pareto_relpath": "outputs/baselines/pareto_3k.json",
+        "profile_relpath": "outputs/baselines/profile_3k.json",
+        "r_target": 0.98,
+        "m_limit": 120.0,
+        "b_limit": 0.1,
+        "oracle_best_feasible_qps_canonical": 26541.59
+      },
+      "V_const": {
+        "baseline": "V_const",
+        "scenario_id": "A",
+        "dataset": "enron_3k",
+        "oracle_best_feasible_qps": 26541.59,
+        "policies": {
+          "always_exact": {
+            "policy": "always_exact",
+            "engine": "exact",
+            "params": {},
+            "found": true,
+            "ok": true,
+            "recall_at_10": 1.0,
+            "serving_peak_wset_mb": 57.152,
+            "build_time_s": 0.004841,
+            "effective_qps": 17765.41,
+            "feasible_qps": 17765.41,
+            "feasible_qps_normalized": 0.6693423415854137,
+            "bucket": "SUCCESS",
+            "bucket_detail": "all_constraints_met",
+            "success": true
+          },
+          "always_hnsw": {
+            "policy": "always_hnsw",
+            "engine": "hnsw",
+            "params": {
+              "M": 16,
+              "efConstruction": 200,
+              "efSearch": 64
+            },
+            "found": true,
+            "ok": true,
+            "recall_at_10": 0.979,
+            "serving_peak_wset_mb": 58.168,
+            "build_time_s": 0.995677,
+            "effective_qps": 56186.56,
+            "feasible_qps": 0.0,
+            "feasible_qps_normalized": 0.0,
+            "bucket": "RECALL_BELOW_TARGET",
+            "bucket_detail": "recall_at_10=0.9790 < 0.9800 (-0.0010)",
+            "success": false
+          },
+          "always_ivf_flat": {
+            "policy": "always_ivf_flat",
+            "engine": "ivf_flat",
+            "params": {
+              "nlist": 64,
+              "nprobe": 16
+            },
+            "found": true,
+            "ok": true,
+            "recall_at_10": 0.9085,
+            "serving_peak_wset_mb": 58.027,
+            "build_time_s": 0.052825,
+            "effective_qps": 43290.79,
+            "feasible_qps": 0.0,
+            "feasible_qps_normalized": 0.0,
+            "bucket": "RECALL_BELOW_TARGET",
+            "bucket_detail": "recall_at_10=0.9085 < 0.9800 (-0.0715)",
+            "success": false
+          }
+        },
+        "best_policy": "always_exact",
+        "best_bucket": "SUCCESS",
+        "best_feasible_qps": 17765.41,
+        "best_feasible_qps_normalized": 0.6693423415854137,
+        "n_success_policies": 1
+      },
+      "V_rand5": {
+        "baseline": "V_rand5",
+        "baseline_disclosure": "Offline Monte Carlo random search over the Phase 1 Pareto grid (same-source candidate set; zero LLM cost).",
+        "scenario_id": "A",
+        "dataset": "enron_3k",
+        "grid_source": "phase1_pareto_grid",
+        "grid_disclosure": "Candidate grid is defined by Phase 1 Pareto sweep (SPEC.md 4.4).",
+        "grid_size": 45,
+        "n_success_in_grid": 3,
+        "n_feasible_in_grid": 5,
+        "n_trials": 1000,
+        "k_draws": 5,
+        "seed": 42,
+        "oracle_best_feasible_qps": 26541.59,
+        "expected_success_rate": 0.289,
+        "expected_feasible_rate": 0.449,
+        "theoretical_success_rate": 0.30373502466525726,
+        "theoretical_feasible_rate": 0.4614256985215579,
+        "mean_best_feasible_qps": 6646.05743,
+        "std_best_feasible_qps": 9683.643876557559,
+        "median_best_feasible_qps": 0.0,
+        "p25_best_feasible_qps": 0.0,
+        "p75_best_feasible_qps": 17765.41,
+        "p90_best_feasible_qps": 26541.59,
+        "mean_best_feasible_qps_normalized": 0.2504016311758263,
+        "failure_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 303,
+          "SUBOPTIMAL_PARAMS": 408,
+          "SUCCESS": 289
+        }
+      },
+      "V_rule": {
+        "baseline": "V_rule",
+        "baseline_disclosure": "post_hoc_expert_heuristic_upper_bound",
+        "scenario_id": "A",
+        "dataset": "enron_3k",
+        "eval_mode": "pareto_lookup",
+        "engine": "exact",
+        "params": {},
+        "rule_reason": "small_n_tight_build_exact",
+        "oracle_best_feasible_qps": 26541.59,
+        "metrics": {
+          "ok": true,
+          "status": "OK",
+          "recall_at_10": 1.0,
+          "serving_peak_wset_mb": 57.152,
+          "build_time_s": 0.004841,
+          "effective_qps": 17765.41
+        },
+        "ok": true,
+        "recall_at_10": 1.0,
+        "serving_peak_wset_mb": 57.152,
+        "build_time_s": 0.004841,
+        "effective_qps": 17765.41,
+        "feasible_qps": 17765.41,
+        "feasible_qps_normalized": 0.6693423415854137,
+        "bucket": "SUCCESS",
+        "bucket_detail": "all_constraints_met",
+        "success": true
+      }
+    },
+    "B": {
+      "scenario": {
+        "label": "large_high_recall",
+        "dataset": "enron_30k",
+        "benchmark_relpath": ".local_data/benchmarks/enron_30k",
+        "pareto_relpath": "outputs/baselines/pareto_30k.json",
+        "profile_relpath": "outputs/baselines/profile_30k.json",
+        "r_target": 0.92,
+        "m_limit": 150.0,
+        "b_limit": null,
+        "oracle_best_feasible_qps_canonical": 25270.87
+      },
+      "V_const": {
+        "baseline": "V_const",
+        "scenario_id": "B",
+        "dataset": "enron_30k",
+        "oracle_best_feasible_qps": 25270.87,
+        "policies": {
+          "always_exact": {
+            "policy": "always_exact",
+            "engine": "exact",
+            "params": {},
+            "found": true,
+            "ok": true,
+            "recall_at_10": 1.0,
+            "serving_peak_wset_mb": 96.891,
+            "build_time_s": 0.026614,
+            "effective_qps": 1111.62,
+            "feasible_qps": 1111.62,
+            "feasible_qps_normalized": 0.043988196686540665,
+            "bucket": "SUBOPTIMAL_PARAMS",
+            "bucket_detail": "effective_qps=1111.62 is below target throughput ratio (0.0440 < 0.50)",
+            "success": false
+          },
+          "always_hnsw": {
+            "policy": "always_hnsw",
+            "engine": "hnsw",
+            "params": {
+              "M": 16,
+              "efConstruction": 200,
+              "efSearch": 64
+            },
+            "found": true,
+            "ok": true,
+            "recall_at_10": 0.923,
+            "serving_peak_wset_mb": 102.117,
+            "build_time_s": 2.847526,
+            "effective_qps": 25270.87,
+            "feasible_qps": 25270.87,
+            "feasible_qps_normalized": 1.0,
+            "bucket": "SUCCESS",
+            "bucket_detail": "all_constraints_met",
+            "success": true
+          },
+          "always_ivf_flat": {
+            "policy": "always_ivf_flat",
+            "engine": "ivf_flat",
+            "params": {
+              "nlist": 128,
+              "nprobe": 16
+            },
+            "found": true,
+            "ok": true,
+            "recall_at_10": 0.8625,
+            "serving_peak_wset_mb": 97.812,
+            "build_time_s": 0.555312,
+            "effective_qps": 7081.21,
+            "feasible_qps": 0.0,
+            "feasible_qps_normalized": 0.0,
+            "bucket": "RECALL_BELOW_TARGET",
+            "bucket_detail": "recall_at_10=0.8625 < 0.9200 (-0.0575)",
+            "success": false
+          }
+        },
+        "best_policy": "always_hnsw",
+        "best_bucket": "SUCCESS",
+        "best_feasible_qps": 25270.87,
+        "best_feasible_qps_normalized": 1.0,
+        "n_success_policies": 1
+      },
+      "V_rand5": {
+        "baseline": "V_rand5",
+        "baseline_disclosure": "Offline Monte Carlo random search over the Phase 1 Pareto grid (same-source candidate set; zero LLM cost).",
+        "scenario_id": "B",
+        "dataset": "enron_30k",
+        "grid_source": "phase1_pareto_grid",
+        "grid_disclosure": "Candidate grid is defined by Phase 1 Pareto sweep (SPEC.md 4.4).",
+        "grid_size": 61,
+        "n_success_in_grid": 4,
+        "n_feasible_in_grid": 17,
+        "n_trials": 1000,
+        "k_draws": 5,
+        "seed": 42,
+        "oracle_best_feasible_qps": 25270.87,
+        "expected_success_rate": 0.296,
+        "expected_feasible_rate": 0.834,
+        "theoretical_success_rate": 0.29618380584645165,
+        "theoretical_feasible_rate": 0.8174514766570737,
+        "mean_best_feasible_qps": 8924.837160000001,
+        "std_best_feasible_qps": 8561.833520080892,
+        "median_best_feasible_qps": 6068.72,
+        "p25_best_feasible_qps": 1078.98,
+        "p75_best_feasible_qps": 15475.52,
+        "p90_best_feasible_qps": 21484.61,
+        "mean_best_feasible_qps_normalized": 0.35316699266784246,
+        "failure_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 166,
+          "SUBOPTIMAL_PARAMS": 538,
+          "SUCCESS": 296
+        }
+      },
+      "V_rule": {
+        "baseline": "V_rule",
+        "baseline_disclosure": "post_hoc_expert_heuristic_upper_bound",
+        "scenario_id": "B",
+        "dataset": "enron_30k",
+        "eval_mode": "pareto_lookup",
+        "engine": "hnsw",
+        "params": {
+          "M": 16,
+          "efConstruction": 200,
+          "efSearch": 64
+        },
+        "rule_reason": "large_n_ample_mem_hnsw",
+        "oracle_best_feasible_qps": 25270.87,
+        "metrics": {
+          "ok": true,
+          "status": "OK",
+          "recall_at_10": 0.923,
+          "serving_peak_wset_mb": 102.117,
+          "build_time_s": 2.847526,
+          "effective_qps": 25270.87
+        },
+        "ok": true,
+        "recall_at_10": 0.923,
+        "serving_peak_wset_mb": 102.117,
+        "build_time_s": 2.847526,
+        "effective_qps": 25270.87,
+        "feasible_qps": 25270.87,
+        "feasible_qps_normalized": 1.0,
+        "bucket": "SUCCESS",
+        "bucket_detail": "all_constraints_met",
+        "success": true
+      }
+    },
+    "C": {
+      "scenario": {
+        "label": "large_tight_memory",
+        "dataset": "enron_30k",
+        "benchmark_relpath": ".local_data/benchmarks/enron_30k",
+        "pareto_relpath": "outputs/baselines/pareto_30k.json",
+        "profile_relpath": "outputs/baselines/profile_30k.json",
+        "r_target": 0.85,
+        "m_limit": 70.0,
+        "b_limit": null,
+        "oracle_best_feasible_qps_canonical": 1572.43
+      },
+      "V_const": {
+        "baseline": "V_const",
+        "scenario_id": "C",
+        "dataset": "enron_30k",
+        "oracle_best_feasible_qps": 1572.43,
+        "policies": {
+          "always_exact": {
+            "policy": "always_exact",
+            "engine": "exact",
+            "params": {},
+            "found": true,
+            "ok": true,
+            "recall_at_10": 1.0,
+            "serving_peak_wset_mb": 96.891,
+            "build_time_s": 0.026614,
+            "effective_qps": 1111.62,
+            "feasible_qps": 0.0,
+            "feasible_qps_normalized": 0.0,
+            "bucket": "MEMORY_EXCEEDED",
+            "bucket_detail": "serving_peak_wset_mb=96.89 > 70.00 MB (+26.89 MB)",
+            "success": false
+          },
+          "always_hnsw": {
+            "policy": "always_hnsw",
+            "engine": "hnsw",
+            "params": {
+              "M": 16,
+              "efConstruction": 200,
+              "efSearch": 64
+            },
+            "found": true,
+            "ok": true,
+            "recall_at_10": 0.923,
+            "serving_peak_wset_mb": 102.117,
+            "build_time_s": 2.847526,
+            "effective_qps": 25270.87,
+            "feasible_qps": 0.0,
+            "feasible_qps_normalized": 0.0,
+            "bucket": "MEMORY_EXCEEDED",
+            "bucket_detail": "serving_peak_wset_mb=102.12 > 70.00 MB (+32.12 MB)",
+            "success": false
+          },
+          "always_ivf_flat": {
+            "policy": "always_ivf_flat",
+            "engine": "ivf_flat",
+            "params": {
+              "nlist": 128,
+              "nprobe": 16
+            },
+            "found": true,
+            "ok": true,
+            "recall_at_10": 0.8625,
+            "serving_peak_wset_mb": 97.812,
+            "build_time_s": 0.555312,
+            "effective_qps": 7081.21,
+            "feasible_qps": 0.0,
+            "feasible_qps_normalized": 0.0,
+            "bucket": "MEMORY_EXCEEDED",
+            "bucket_detail": "serving_peak_wset_mb=97.81 > 70.00 MB (+27.81 MB)",
+            "success": false
+          }
+        },
+        "best_policy": "always_exact",
+        "best_bucket": "MEMORY_EXCEEDED",
+        "best_feasible_qps": 0.0,
+        "best_feasible_qps_normalized": 0.0,
+        "n_success_policies": 0
+      },
+      "V_rand5": {
+        "baseline": "V_rand5",
+        "baseline_disclosure": "Offline Monte Carlo random search over the Phase 1 Pareto grid (same-source candidate set; zero LLM cost).",
+        "scenario_id": "C",
+        "dataset": "enron_30k",
+        "grid_source": "phase1_pareto_grid",
+        "grid_disclosure": "Candidate grid is defined by Phase 1 Pareto sweep (SPEC.md 4.4).",
+        "grid_size": 61,
+        "n_success_in_grid": 4,
+        "n_feasible_in_grid": 5,
+        "n_trials": 1000,
+        "k_draws": 5,
+        "seed": 42,
+        "oracle_best_feasible_qps": 1572.43,
+        "expected_success_rate": 0.308,
+        "expected_feasible_rate": 0.378,
+        "theoretical_success_rate": 0.29618380584645165,
+        "theoretical_feasible_rate": 0.35792206849149966,
+        "mean_best_feasible_qps": 403.28093999999993,
+        "std_best_feasible_qps": 576.5300079976032,
+        "median_best_feasible_qps": 0.0,
+        "p25_best_feasible_qps": 0.0,
+        "p75_best_feasible_qps": 796.15,
+        "p90_best_feasible_qps": 1443.49,
+        "mean_best_feasible_qps_normalized": 0.2564698841919831,
+        "failure_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 125,
+          "RECALL_BELOW_TARGET": 497,
+          "SUBOPTIMAL_PARAMS": 70,
+          "SUCCESS": 308
+        }
+      },
+      "V_rule": {
+        "baseline": "V_rule",
+        "baseline_disclosure": "post_hoc_expert_heuristic_upper_bound",
+        "scenario_id": "C",
+        "dataset": "enron_30k",
+        "eval_mode": "pareto_lookup",
+        "engine": "ivf_sq8",
+        "params": {
+          "nlist": 128,
+          "nprobe": 16
+        },
+        "rule_reason": "tight_mem_high_intrinsic_dim_sq8",
+        "oracle_best_feasible_qps": 1572.43,
+        "metrics": {
+          "ok": true,
+          "status": "OK",
+          "recall_at_10": 0.859,
+          "serving_peak_wset_mb": 65.586,
+          "build_time_s": 0.576681,
+          "effective_qps": 1572.43
+        },
+        "ok": true,
+        "recall_at_10": 0.859,
+        "serving_peak_wset_mb": 65.586,
+        "build_time_s": 0.576681,
+        "effective_qps": 1572.43,
+        "feasible_qps": 1572.43,
+        "feasible_qps_normalized": 1.0,
+        "bucket": "SUCCESS",
+        "bucket_detail": "all_constraints_met",
+        "success": true
+      }
+    }
+  }
+}

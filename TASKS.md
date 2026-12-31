@@ -62,8 +62,18 @@
     - `qwen2.5-coder:7b`（`4.7 GB`）：`100% GPU`，`51.4 tok/s`（热加载 `load_s=3.49s`），VRAM `5,769 / 2,188 MiB`，冒烟返回 `'OK'`。
   - 云端强模型：`.env` 已配置（`.gitignore` 排除，零密钥入库），`https://api.deepseek.com/v1` 返回可用模型 `['deepseek-flash', 'deepseek-v4-pro']`，锁定 `LLM_MODEL=deepseek-flash`，实测冒烟返回 `'OK'`（`latency=0.39s`，`prompt_tok=35`，`completion_tok=8`，含 `reasoning_tokens=6`）。
   - **T2.2 关键避坑记录**：`deepseek-flash` 默认带 `reasoning_tokens`（计入 `max_tokens` / `completion_tokens`），极小 `max_tokens=16` 曾触发 `content=''` 空输出；T2.2 `agent_loop.py` 必须设充足 `max_tokens`（如 `2048–4096`）并在日志中单列 `reasoning_tokens`。
-- [ ] **T2.2 实现 `src/baselines/`（`V_const`/`V_rand5`/`V_rule` 非 LLM 对照）、`src/agent_loop.py`（V0/V1/V1-resample×5/V2 + `best-so-far` + metric-only 反馈 + 加固 AST 白名单 + free/template 双模式）与 `scripts/run_agent.py`**
-  - 验收：4 类互斥失败桶、AST 防逃逸（含 `__` 与文件 I/O）及 `best-so-far` 逻辑单测通过；支持 CLI 一键跑通完整流程。
+- [x] **T2.2 实现 `src/baselines/`（`V_const`/`V_rand5`/`V_rule` 非 LLM 对照）、`src/agent_loop.py`（V0/V1/V1-resample×5/V2 + `best-so-far` + metric-only 反馈 + 加固 AST 白名单 + free/template 双模式）与 `scripts/run_agent.py`**
+  - 产出：`src/baselines/{__init__.py, rule_router.py, non_llm.py}`、`src/agent_loop.py`、`scripts/run_agent.py`、`tests/test_agent_loop.py`、`outputs/baselines/non_llm_baselines.json`（`16,173` bytes，零 LLM 成本）。
+  - 验收与实测（GPU 实验机 `kaggle` 环境，`pytest tests -v`）：**`59 passed in 40.71s`**（含原有 `test_engines_and_eval.py` 20 项 + 新增 `test_agent_loop.py` 39 项，覆盖非 LLM 基线、4 类互斥失败桶严格优先级与中性度、AST 防逃逸攻击向量、提示词防泄底、1D 无状态 4 区块上下文重组且零 `reasoning_tokens` 回传、2B 瞬态重试与 `INFRA_ERROR`/`CONFIG_ERROR` 隔离、`length` 截断与空输出扣轮、`best-so-far` 与回退率、原子落盘断点续跑，以及 Stage A/B 真子进程端到端桥接与父进程 `validate_pred_indices` 独立打分）。
+  - 审校修补与 **Gate 2a 独立盲审（`dsh` DeepSeek Pro）**：
+    - 首轮审校+单测修补：`finish_reason=="length"` → `LENGTH_TRUNCATED`、空输出 → `EMPTY_OUTPUT`、桥接子进程剥离敏感环境变量、Pydantic `dict[str, int]` → `StrictInt`（修复 JSON `true` 隐式强转）。
+    - Gate 2a 盲审结论 `PASS WITH REVISIONS`（`BLOCKER: 0 | MAJOR: 1 | MINOR: 7`），未发现 GT 隔离绕过或实质性沙箱逃逸。已落地 5 项采纳修补并复测全绿：`MAJOR-1` 新增 `ConfigError`/`CONFIG_ERROR`/exit `3`（将永久 4xx 与可重试 `INFRA_ERROR`/exit `2` 彻底拆离且续跑不跳过）；`MINOR-2` 从 `FORBIDDEN_ATTRS` 移出纯内存 `json.dumps`/`loads`（保留 `dump`/`load` 封禁）；`MINOR-3` 封禁 `format_map`；`MINOR-6` `_sanitize_for_trace` 补 `Path` 脱敏；`MINOR-7` HTTP `408` 归入瞬态重试。其余 3 项（`MINOR-1` 内循环报错保留模型自身类名、`MINOR-4` 严守 FAISS `(D, I)` 顺序、`MINOR-5` 保持 `base_wset_mb` 与 Phase 1 冻结 JSON 一致）经独立判断维持原状。
+  - 三场景零成本非 LLM 基线实测（`outputs/baselines/non_llm_baselines.json`，`n_trials=1000, k_draws=5, seed=42`）：
+    - **场景 A**（`Oracle=26,541.59`）：`V_const` 最优 `always_exact`（`SUCCESS`, `FQPS=17,765.41`），`always_hnsw`/`always_ivf_flat` 均 `RECALL_BELOW_TARGET`；`V_rand5` 成功率 `28.9%`（超几何理论 `30.4%`, `mean FQPS=6,646.06`, `p50=0.00`）；`V_rule`（同源事后专家规则上界）选 `exact {}` → `SUCCESS`（`17,765.41`, `66.9%` Oracle）。
+    - **场景 B**（`Oracle=25,270.87`）：`V_const` 最优 `always_hnsw`（`SUCCESS`, `25,270.87`），`always_exact` `SUBOPTIMAL_PARAMS`（`1,111.62`），`always_ivf_flat` `RECALL_BELOW_TARGET`；`V_rand5` 成功率 `29.6%`（理论 `29.6%`, `mean FQPS=8,924.84`）；`V_rule` 选 `hnsw(M=16, efC=200, efS=64)` → `SUCCESS`（`25,270.87`, `100.0%` Oracle）。
+    - **场景 C**（`Oracle=1,572.43`）：`V_const` 三策略全部 `MEMORY_EXCEEDED`（`96.89 / 102.12 / 97.81 MB > 70.0 MB`, `FQPS=0.00`）；`V_rand5` 成功率 `30.8%`（理论 `29.6%`, `mean FQPS=403.28`, `p50=0.00`）；`V_rule` 选 `ivf_sq8(nlist=128, nprobe=16)` → `SUCCESS`（`1,572.43`, `100.0%` Oracle）。
+  - 脱敏扫描：全部新文件与 `non_llm_baselines.json` 无真实主机名/用户名/Tailscale IP/盘符路径/密钥/Box 链接命中（仅 `src/agent_loop.py:643-644` 路径脱敏正则字符类 `\s:\"` 触发 2 处字符模式误报）。
+  - 备忘：`python -m src.baselines.non_llm` 触发 `runpy` 包内预导入 `RuntimeWarning`（不影响退出码与结果），后续可按需加小入口或忽略。
 - [ ] **T2.3 实现 `src/reporter.py`** — 自动生成 Top-K 命中表、时间线/PCA 散点图、汇总 3 图 2 表脚本与 `pass@1`/`pass@3`/`pass^3` + Token 经济帕累托汇总。
 - [ ] **T2.4 Gate 2 独立审查 + 3 场景单条 V2 验收** — 独立审计 `src/evaluator.py` 与 `src/agent_loop.py` 沙箱逻辑；场景 A/B/C 各跑通 1 条 V2 链路并产出可读报告；打 Tag **`v2-agent`**。
 
