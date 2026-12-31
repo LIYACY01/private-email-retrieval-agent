@@ -29,6 +29,7 @@ Built-in unattended overnight guards:
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import re
@@ -71,6 +72,7 @@ from src.baselines import FAILURE_BUCKETS  # noqa: E402
 CANONICAL_SCENARIOS: tuple[str, ...] = ("A", "B", "C")
 CANONICAL_MODES: tuple[str, ...] = ("V0", "V1", "V1_resample5", "V2")
 CANONICAL_MODELS: tuple[str, ...] = ("qwen3:4b", "qwen3:8b", "deepseek-flash")
+STAGED_DEFAULT_MODELS: tuple[str, ...] = ("deepseek-flash", "qwen3:4b", "qwen3:8b")
 CANONICAL_CODEGEN_MODES: tuple[str, ...] = ("free", "template")
 CANONICAL_SEEDS: tuple[int, ...] = (42, 43, 44)
 
@@ -101,7 +103,73 @@ DEFAULT_UNLOAD_TIMEOUT_S = 15.0
 
 DEFAULT_MAX_CONSECUTIVE_CONFIG_ERRORS = 3
 DEFAULT_MAX_CONSECUTIVE_INFRA_ERRORS = 5
+DEFAULT_STAGE_RETRY_PASSES = 1
+DEFAULT_STAGE_RETRY_COOLDOWN_S = 30.0
 PROGRESS_LOG_FILENAME = "runner_progress.jsonl"
+
+# Windows SetThreadExecutionState flags (prevent idle sleep/hibernation; allow screen off)
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+class WindowsKeepAwake:
+    """Native Windows sleep/hibernation inhibitor via SetThreadExecutionState.
+
+    Raises ES_CONTINUOUS | ES_SYSTEM_REQUIRED while active so Windows will not
+    auto-sleep or hibernate during overnight runs (display may still turn off),
+    and restores ES_CONTINUOUS cleanly on exit. No-op on non-Windows platforms
+    or when disabled.
+    """
+
+    def __init__(
+        self,
+        *,
+        enabled: bool = True,
+        platform_name: str | None = None,
+        set_state_fn: Callable[[int], Any] | None = None,
+        log_fn: Callable[[str], Any] | None = None,
+    ) -> None:
+        self.enabled = bool(enabled)
+        self._platform = platform_name if platform_name is not None else sys.platform
+        self._set_state_fn = set_state_fn
+        self._log = log_fn or (lambda msg: print(msg, flush=True))
+        self.active = False
+
+    def _call_set_state(self, flags: int) -> bool:
+        if self._set_state_fn is not None:
+            res = self._set_state_fn(int(flags))
+            return bool(res) if res is not None else True
+        if self._platform != "win32":
+            return False
+        try:
+            kernel32 = getattr(ctypes, "windll", None)
+            if kernel32 is None:
+                return False
+            res = kernel32.kernel32.SetThreadExecutionState(int(flags))
+            return bool(res)
+        except Exception:
+            return False
+
+    def __enter__(self) -> "WindowsKeepAwake":
+        if not self.enabled:
+            return self
+        if self._platform != "win32" and self._set_state_fn is None:
+            return self
+        if self._call_set_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED):
+            self.active = True
+            self._log(
+                "[power] Windows keep-awake enabled "
+                "(ES_CONTINUOUS | ES_SYSTEM_REQUIRED; display may still sleep)"
+            )
+        else:
+            self._log("[power] WARNING: SetThreadExecutionState returned 0")
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self.active:
+            self._call_set_state(ES_CONTINUOUS)
+            self.active = False
+            self._log("[power] Windows keep-awake released (normal sleep restored)")
 
 
 # ---------------------------------------------------------------------------
@@ -1197,6 +1265,7 @@ def run_matrix(
     run_agent_fn: Callable[..., dict[str, Any]] = run_agent,
     log_fn: Callable[[str], Any] | None = None,
     write_progress_log: bool = True,
+    keep_awake: bool = True,
 ) -> dict[str, Any]:
     """Execute the ordered experiment matrix with all 4 unattended guards."""
     log = log_fn or (lambda msg: print(msg, flush=True))
@@ -1236,199 +1305,206 @@ def run_matrix(
     exit_code = 0
     abort_reason: str | None = None
 
-    try:
-        for idx, (cell, should_skip, pre_info) in enumerate(
-            zip(cells, planned_skip, planned_info), start=1
-        ):
-            if should_skip:
-                skipped_count += 1
+    with WindowsKeepAwake(enabled=keep_awake, log_fn=log):
+        try:
+            for idx, (cell, should_skip, pre_info) in enumerate(
+                zip(cells, planned_skip, planned_info), start=1
+            ):
+                if should_skip:
+                    skipped_count += 1
+                    remaining_to_run = max(0, to_run_total - executed_count)
+                    eta_s = (
+                        (executed_elapsed / executed_count) * remaining_to_run
+                        if executed_count > 0 and remaining_to_run > 0
+                        else (0.0 if remaining_to_run == 0 else None)
+                    )
+                    bucket_s = str(pre_info.get("bucket") or "COMPLETED")
+                    if bucket_s == "SUCCESS":
+                        success_count += 1
+                    line = _format_progress_line(
+                        index=idx,
+                        total=total,
+                        action="SKIP",
+                        cell=cell,
+                        bucket=bucket_s,
+                        cell_s=0.0,
+                        elapsed_s=time.monotonic() - t_start,
+                        eta_s=eta_s,
+                        tokens=int(pre_info.get("total_tokens", 0) or 0),
+                        reasoning_tokens=int(pre_info.get("reasoning_tokens", 0) or 0),
+                        rounds_used=int(pre_info.get("rounds_used", 0) or 0),
+                    )
+                    log(line)
+                    continue
+
+                # Guard (a) & (b): Local Ollama healthcheck + VRAM unload/switch + /api/ps verify.
+                cell_t0 = time.monotonic()
+                payload: dict[str, Any] | None = None
+
+                if cell.is_local:
+                    if ollama_manager is not None:
+                        try:
+                            ollama_manager.ensure_model_ready(cell.model)
+                        except OllamaVerificationError as exc:
+                            abort_reason = str(exc)
+                            exit_code = 3
+                            log(f"[ABORT][OLLAMA_VERIFY] {abort_reason}")
+                            break
+                        except OllamaTransientError as exc:
+                            infra_msg = sanitize_trace_text(str(exc))
+                            payload = {
+                                "scenario_id": cell.scenario,
+                                "mode": cell.mode,
+                                "codegen_mode": cell.codegen_mode,
+                                "provider": cell.provider,
+                                "model": cell.model,
+                                "seed": cell.seed,
+                                "final_status": "INFRA_ERROR",
+                                "final_bucket": "INFRA_ERROR",
+                                "infra_error": infra_msg,
+                                "rounds_used": 0,
+                                "total_tokens": 0,
+                                "total_reasoning_tokens": 0,
+                            }
+                            log(
+                                f"[ollama] Transient error before {cell.filename}: {infra_msg}"
+                            )
+                else:
+                    # Moving to cloud model: release any resident local model from VRAM.
+                    if (
+                        ollama_manager is not None
+                        and ollama_manager.active_model is not None
+                    ):
+                        try:
+                            ollama_manager.unload_all_models(keep=None)
+                        except Exception as exc:
+                            log(
+                                f"[ollama] Non-fatal unload warning before cloud: {exc}"
+                            )
+
+                if payload is None:
+                    eff_base_url = ollama_base_url if cell.is_local else cloud_base_url
+                    cfg = resolve_llm_config(
+                        provider=cell.provider,
+                        model=cell.model,
+                        base_url=eff_base_url,
+                    )
+                    model_name = cfg.get("model") or cell.model
+                    eff_max_tokens = default_max_tokens_for_provider(
+                        cell.provider, model_name
+                    )
+                    eff_llm_timeout = (
+                        default_llm_timeout_for_provider(cell.provider)
+                        if llm_timeout_s is None
+                        else float(llm_timeout_s)
+                    )
+                    payload = run_agent_fn(
+                        scenario_id=cell.scenario,
+                        mode=cell.mode,
+                        codegen_mode=cell.codegen_mode,
+                        provider=cell.provider,
+                        model=model_name,
+                        base_url=cfg.get("base_url"),
+                        api_key=cfg.get("api_key"),
+                        temperature=None,
+                        top_p=None,
+                        max_tokens=eff_max_tokens,
+                        max_rounds=None,
+                        early_stop=True,
+                        timeout_s=float(eval_timeout_s),
+                        out_path=cell.out_path,
+                        resume=False,  # Skip logic already enforced cleanly above.
+                        seed=cell.seed,
+                        extra_body=cfg.get("extra_body"),
+                        llm_timeout_s=eff_llm_timeout,
+                    )
+
+                cell_elapsed = time.monotonic() - cell_t0
+                executed_count += 1
+                executed_elapsed += cell_elapsed
                 remaining_to_run = max(0, to_run_total - executed_count)
                 eta_s = (
                     (executed_elapsed / executed_count) * remaining_to_run
-                    if executed_count > 0 and remaining_to_run > 0
-                    else (0.0 if remaining_to_run == 0 else None)
+                    if remaining_to_run > 0
+                    else 0.0
                 )
-                bucket_s = str(pre_info.get("bucket") or "COMPLETED")
-                if bucket_s == "SUCCESS":
+
+                final_status = payload.get("final_status")
+                final_bucket = str(
+                    payload.get("final_bucket") or final_status or "UNKNOWN"
+                )
+                tokens = int(payload.get("total_tokens", 0) or 0)
+                r_tokens = int(payload.get("total_reasoning_tokens", 0) or 0)
+                rounds_used = int(payload.get("rounds_used", 0) or 0)
+                total_tokens_run += tokens
+                total_reasoning_tokens_run += r_tokens
+
+                if final_bucket == "SUCCESS":
                     success_count += 1
+                elif final_status == "INFRA_ERROR" or final_bucket == "INFRA_ERROR":
+                    infra_error_count += 1
+                elif final_status == "CONFIG_ERROR" or final_bucket == "CONFIG_ERROR":
+                    config_error_count += 1
+
                 line = _format_progress_line(
                     index=idx,
                     total=total,
-                    action="SKIP",
+                    action="RUN",
                     cell=cell,
-                    bucket=bucket_s,
-                    cell_s=0.0,
+                    bucket=final_bucket,
+                    cell_s=cell_elapsed,
                     elapsed_s=time.monotonic() - t_start,
                     eta_s=eta_s,
-                    tokens=int(pre_info.get("total_tokens", 0) or 0),
-                    reasoning_tokens=int(pre_info.get("reasoning_tokens", 0) or 0),
-                    rounds_used=int(pre_info.get("rounds_used", 0) or 0),
+                    tokens=tokens,
+                    reasoning_tokens=r_tokens,
+                    rounds_used=rounds_used,
                 )
                 log(line)
-                continue
 
-            # Guard (a) & (b): Local Ollama healthcheck + VRAM unload/switch + /api/ps verify.
-            cell_t0 = time.monotonic()
-            payload: dict[str, Any] | None = None
+                record = {
+                    "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                    "index": idx,
+                    "total": total,
+                    "filename": cell.filename,
+                    "scenario": cell.scenario,
+                    "mode": cell.mode,
+                    "codegen_mode": cell.codegen_mode,
+                    "model": cell.model,
+                    "seed": cell.seed,
+                    "final_status": final_status,
+                    "final_bucket": final_bucket,
+                    "rounds_used": rounds_used,
+                    "cell_elapsed_s": round(cell_elapsed, 2),
+                    "total_tokens": tokens,
+                    "total_reasoning_tokens": r_tokens,
+                }
+                completed_cells.append(record)
+                if write_progress_log:
+                    _append_progress_jsonl(out_path_dir, record)
 
-            if cell.is_local:
-                if ollama_manager is not None:
-                    try:
-                        ollama_manager.ensure_model_ready(cell.model)
-                    except OllamaVerificationError as exc:
-                        abort_reason = str(exc)
-                        exit_code = 3
-                        log(f"[ABORT][OLLAMA_VERIFY] {abort_reason}")
-                        break
-                    except OllamaTransientError as exc:
-                        infra_msg = sanitize_trace_text(str(exc))
-                        payload = {
-                            "scenario_id": cell.scenario,
-                            "mode": cell.mode,
-                            "codegen_mode": cell.codegen_mode,
-                            "provider": cell.provider,
-                            "model": cell.model,
-                            "seed": cell.seed,
-                            "final_status": "INFRA_ERROR",
-                            "final_bucket": "INFRA_ERROR",
-                            "infra_error": infra_msg,
-                            "rounds_used": 0,
-                            "total_tokens": 0,
-                            "total_reasoning_tokens": 0,
-                        }
-                        log(f"[ollama] Transient error before {cell.filename}: {infra_msg}")
-            else:
-                # Moving to cloud model: release any resident local model from VRAM.
-                if (
-                    ollama_manager is not None
-                    and ollama_manager.active_model is not None
-                ):
-                    try:
-                        ollama_manager.unload_all_models(keep=None)
-                    except Exception as exc:
-                        log(f"[ollama] Non-fatal unload warning before cloud: {exc}")
-
-            if payload is None:
-                eff_base_url = ollama_base_url if cell.is_local else cloud_base_url
-                cfg = resolve_llm_config(
-                    provider=cell.provider,
-                    model=cell.model,
-                    base_url=eff_base_url,
-                )
-                model_name = cfg.get("model") or cell.model
-                eff_max_tokens = default_max_tokens_for_provider(
-                    cell.provider, model_name
-                )
-                eff_llm_timeout = (
-                    default_llm_timeout_for_provider(cell.provider)
-                    if llm_timeout_s is None
-                    else float(llm_timeout_s)
-                )
-                payload = run_agent_fn(
-                    scenario_id=cell.scenario,
-                    mode=cell.mode,
-                    codegen_mode=cell.codegen_mode,
-                    provider=cell.provider,
-                    model=model_name,
-                    base_url=cfg.get("base_url"),
-                    api_key=cfg.get("api_key"),
-                    temperature=None,
-                    top_p=None,
-                    max_tokens=eff_max_tokens,
-                    max_rounds=None,
-                    early_stop=True,
-                    timeout_s=float(eval_timeout_s),
-                    out_path=cell.out_path,
-                    resume=False,  # Skip logic already enforced cleanly above.
-                    seed=cell.seed,
-                    extra_body=cfg.get("extra_body"),
-                    llm_timeout_s=eff_llm_timeout,
-                )
-
-            cell_elapsed = time.monotonic() - cell_t0
-            executed_count += 1
-            executed_elapsed += cell_elapsed
-            remaining_to_run = max(0, to_run_total - executed_count)
-            eta_s = (
-                (executed_elapsed / executed_count) * remaining_to_run
-                if remaining_to_run > 0
-                else 0.0
-            )
-
-            final_status = payload.get("final_status")
-            final_bucket = str(
-                payload.get("final_bucket") or final_status or "UNKNOWN"
-            )
-            tokens = int(payload.get("total_tokens", 0) or 0)
-            r_tokens = int(payload.get("total_reasoning_tokens", 0) or 0)
-            rounds_used = int(payload.get("rounds_used", 0) or 0)
-            total_tokens_run += tokens
-            total_reasoning_tokens_run += r_tokens
-
-            if final_bucket == "SUCCESS":
-                success_count += 1
-            elif final_status == "INFRA_ERROR" or final_bucket == "INFRA_ERROR":
-                infra_error_count += 1
-            elif final_status == "CONFIG_ERROR" or final_bucket == "CONFIG_ERROR":
-                config_error_count += 1
-
-            line = _format_progress_line(
-                index=idx,
-                total=total,
-                action="RUN",
-                cell=cell,
-                bucket=final_bucket,
-                cell_s=cell_elapsed,
-                elapsed_s=time.monotonic() - t_start,
-                eta_s=eta_s,
-                tokens=tokens,
-                reasoning_tokens=r_tokens,
-                rounds_used=rounds_used,
-            )
-            log(line)
-
-            record = {
-                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-                "index": idx,
-                "total": total,
-                "filename": cell.filename,
-                "scenario": cell.scenario,
-                "mode": cell.mode,
-                "codegen_mode": cell.codegen_mode,
-                "model": cell.model,
-                "seed": cell.seed,
-                "final_status": final_status,
-                "final_bucket": final_bucket,
-                "rounds_used": rounds_used,
-                "cell_elapsed_s": round(cell_elapsed, 2),
-                "total_tokens": tokens,
-                "total_reasoning_tokens": r_tokens,
-            }
-            completed_cells.append(record)
-            if write_progress_log:
-                _append_progress_jsonl(out_path_dir, record)
-
-            # Guard (c): Circuit Breaker check
-            if breaker.record(final_status, final_bucket):
-                abort_reason = (
-                    f"Circuit breaker tripped: {breaker.trip_reason} "
-                    f"(last cell: {cell.filename})"
-                )
-                exit_code = breaker.trip_exit_code
-                log("=" * 72)
-                log(f"[CIRCUIT BREAKER TRIPPED] {abort_reason}")
-                err_detail = payload.get("config_error") or payload.get("infra_error")
-                if err_detail:
-                    log(f"Last error: {sanitize_trace_text(str(err_detail))}")
-                log(
-                    "Safe halt complete. Previously finished cells are already "
-                    "saved; fix the issue and re-run with --resume."
-                )
-                log("=" * 72)
-                break
-    finally:
-        if ollama_manager is not None:
-            ollama_manager.stop()
+                # Guard (c): Circuit Breaker check
+                if breaker.record(final_status, final_bucket):
+                    abort_reason = (
+                        f"Circuit breaker tripped: {breaker.trip_reason} "
+                        f"(last cell: {cell.filename})"
+                    )
+                    exit_code = breaker.trip_exit_code
+                    log("=" * 72)
+                    log(f"[CIRCUIT BREAKER TRIPPED] {abort_reason}")
+                    err_detail = payload.get("config_error") or payload.get(
+                        "infra_error"
+                    )
+                    if err_detail:
+                        log(f"Last error: {sanitize_trace_text(str(err_detail))}")
+                    log(
+                        "Safe halt complete. Previously finished cells are already "
+                        "saved; fix the issue and re-run with --resume."
+                    )
+                    log("=" * 72)
+                    break
+        finally:
+            if ollama_manager is not None:
+                ollama_manager.stop()
 
     total_elapsed = time.monotonic() - t_start
     log(
@@ -1458,6 +1534,231 @@ def run_matrix(
     }
 
 
+def run_staged_matrix(
+    cells: Sequence[ExperimentCell],
+    *,
+    out_dir: Path | str,
+    resume: bool = True,
+    baselines_path: Path | str = DEFAULT_NON_LLM_BASELINES_PATH,
+    ollama_manager_factory: Callable[[], OllamaManager] | None = None,
+    ollama_base_url: str | None = None,
+    cloud_base_url: str | None = None,
+    eval_timeout_s: float = 60.0,
+    llm_timeout_s: float | None = None,
+    max_consecutive_config_errors: int = DEFAULT_MAX_CONSECUTIVE_CONFIG_ERRORS,
+    max_consecutive_infra_errors: int = DEFAULT_MAX_CONSECUTIVE_INFRA_ERRORS,
+    stage_retry_passes: int = DEFAULT_STAGE_RETRY_PASSES,
+    stage_retry_cooldown_s: float = DEFAULT_STAGE_RETRY_COOLDOWN_S,
+    run_agent_fn: Callable[..., dict[str, Any]] = run_agent,
+    log_fn: Callable[[str], Any] | None = None,
+    sleep_fn: Callable[[float], Any] = time.sleep,
+    write_progress_log: bool = True,
+    keep_awake: bool = True,
+) -> dict[str, Any]:
+    """Run models as sequential self-audited stages with automatic healing & isolation.
+
+    Between stages:
+      1. Inspects all cells in the finished stage (`inspect_matrix_status`).
+      2. If transient `INFRA_ERROR`/missing/corrupt cells remain (and no
+         CONFIG_ERROR streak or fatal Ollama verification error occurred),
+         waits `stage_retry_cooldown_s` and executes up to `stage_retry_passes`
+         automatic `--resume` repair passes on that stage.
+      3. Logs a structured stage audit event to `runner_progress.jsonl`.
+      4. Isolates failures per stage (e.g. a cloud CONFIG_ERROR will NOT block
+         local qwen3:4b / qwen3:8b overnight stages) and automatically advances
+         to the next stage without manual confirmation.
+    """
+    log = log_fn or (lambda msg: print(msg, flush=True))
+    out_path_dir = Path(out_dir)
+    out_path_dir.mkdir(parents=True, exist_ok=True)
+
+    # Group contiguous/ordered cells by model preserving appearance order.
+    stage_models: list[str] = []
+    stage_cells_map: dict[str, list[ExperimentCell]] = {}
+    for cell in cells:
+        if cell.model not in stage_cells_map:
+            stage_models.append(cell.model)
+            stage_cells_map[cell.model] = []
+        stage_cells_map[cell.model].append(cell)
+
+    t_all = time.monotonic()
+    stage_reports: list[dict[str, Any]] = []
+    total_executed = 0
+    total_skipped = 0
+    total_tokens = 0
+    total_reasoning_tokens = 0
+
+    log("=" * 72)
+    log(
+        f"[staged] Starting {len(stage_models)}-stage auto-audited pipeline: "
+        + " -> ".join(stage_models)
+    )
+    log("=" * 72)
+
+    with WindowsKeepAwake(enabled=keep_awake, log_fn=log):
+        for stage_idx, model_name in enumerate(stage_models, start=1):
+            st_cells = stage_cells_map[model_name]
+            is_local_stage = any(c.is_local for c in st_cells)
+            stage_t0 = time.monotonic()
+            log(
+                f"\n[STAGE {stage_idx}/{len(stage_models)}] "
+                f"model={model_name} ({'local' if is_local_stage else 'cloud'}) | "
+                f"cells={len(st_cells)}"
+            )
+
+            mgr = (
+                ollama_manager_factory()
+                if (is_local_stage and ollama_manager_factory is not None)
+                else None
+            )
+            res = run_matrix(
+                st_cells,
+                out_dir=out_path_dir,
+                resume=resume,
+                ollama_manager=mgr,
+                ollama_base_url=ollama_base_url,
+                cloud_base_url=cloud_base_url,
+                eval_timeout_s=eval_timeout_s,
+                llm_timeout_s=llm_timeout_s,
+                max_consecutive_config_errors=max_consecutive_config_errors,
+                max_consecutive_infra_errors=max_consecutive_infra_errors,
+                run_agent_fn=run_agent_fn,
+                log_fn=log,
+                write_progress_log=write_progress_log,
+                keep_awake=False,  # Held continuously by outer WindowsKeepAwake
+            )
+            total_executed += int(res["executed"])
+            total_skipped += int(res["skipped"])
+            total_tokens += int(res["total_tokens"])
+            total_reasoning_tokens += int(res["total_reasoning_tokens"])
+
+            audit = inspect_matrix_status(st_cells, baselines_path=baselines_path)
+            c = audit["counts"]
+            retry_passes_used = 0
+
+            # Auto-heal transient failures in this stage before advancing.
+            fatal_config_or_verify = res["exit_code"] == 3
+            while (
+                retry_passes_used < max(0, int(stage_retry_passes))
+                and not fatal_config_or_verify
+                and c["remaining"] > 0
+                and c["config_error"] == 0
+            ):
+                retry_passes_used += 1
+                log(
+                    f"[STAGE {stage_idx}/{len(stage_models)} AUDIT] "
+                    f"Found {c['remaining']} incomplete cell(s) "
+                    f"(missing={c['missing']}, INFRA_ERROR={c['infra_error']}, "
+                    f"corrupt={c['corrupt_or_invalid']}). "
+                    f"Auto-retry pass {retry_passes_used}/{stage_retry_passes} "
+                    f"after {stage_retry_cooldown_s:.0f}s cooldown..."
+                )
+                if stage_retry_cooldown_s > 0:
+                    sleep_fn(float(stage_retry_cooldown_s))
+                retry_mgr = (
+                    ollama_manager_factory()
+                    if (is_local_stage and ollama_manager_factory is not None)
+                    else None
+                )
+                retry_res = run_matrix(
+                    st_cells,
+                    out_dir=out_path_dir,
+                    resume=True,
+                    ollama_manager=retry_mgr,
+                    ollama_base_url=ollama_base_url,
+                    cloud_base_url=cloud_base_url,
+                    eval_timeout_s=eval_timeout_s,
+                    llm_timeout_s=llm_timeout_s,
+                    max_consecutive_config_errors=max_consecutive_config_errors,
+                    max_consecutive_infra_errors=max_consecutive_infra_errors,
+                    run_agent_fn=run_agent_fn,
+                    log_fn=log,
+                    write_progress_log=write_progress_log,
+                    keep_awake=False,
+                )
+                total_executed += int(retry_res["executed"])
+                total_skipped += int(retry_res["skipped"])
+                total_tokens += int(retry_res["total_tokens"])
+                total_reasoning_tokens += int(retry_res["total_reasoning_tokens"])
+                res = retry_res
+                fatal_config_or_verify = res["exit_code"] == 3
+                audit = inspect_matrix_status(st_cells, baselines_path=baselines_path)
+                c = audit["counts"]
+
+            stage_elapsed = time.monotonic() - stage_t0
+            stage_ok = (
+                c["remaining"] == 0
+                and c["infra_error"] == 0
+                and c["config_error"] == 0
+            )
+            stage_status_label = "PASS" if stage_ok else "INCOMPLETE"
+            log(
+                f"[STAGE {stage_idx}/{len(stage_models)} AUDIT: {stage_status_label}] "
+                f"model={model_name} | completed={c['completed']}/{c['total']} | "
+                f"SUCCESS={audit['bucket_counts'].get('SUCCESS', 0)} | "
+                f"INFRA={c['infra_error']} CONFIG={c['config_error']} "
+                f"missing={c['missing']} | retries={retry_passes_used} | "
+                f"elapsed={_format_duration(stage_elapsed)}"
+            )
+            if not stage_ok and stage_idx < len(stage_models):
+                log(
+                    f"[STAGE {stage_idx}/{len(stage_models)} AUDIT] "
+                    f"Isolating incomplete stage ({model_name}) and auto-advancing "
+                    f"to next independent stage ({stage_models[stage_idx]})."
+                )
+
+            stage_summary = {
+                "event": "stage_audit",
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "stage_index": stage_idx,
+                "stage_total": len(stage_models),
+                "model": model_name,
+                "status": stage_status_label,
+                "completed": c["completed"],
+                "total": c["total"],
+                "remaining": c["remaining"],
+                "infra_error": c["infra_error"],
+                "config_error": c["config_error"],
+                "success": audit["bucket_counts"].get("SUCCESS", 0),
+                "retry_passes_used": retry_passes_used,
+                "stage_elapsed_s": round(stage_elapsed, 2),
+                "abort_reason": res.get("abort_reason"),
+            }
+            stage_reports.append(stage_summary)
+            if write_progress_log:
+                _append_progress_jsonl(out_path_dir, stage_summary)
+
+    final_status = inspect_matrix_status(cells, baselines_path=baselines_path)
+    fc = final_status["counts"]
+    total_elapsed = time.monotonic() - t_all
+    log("\n" + "=" * 72)
+    log(
+        f"[staged] ALL {len(stage_models)} STAGES FINISHED in "
+        f"{_format_duration(total_elapsed)}"
+    )
+    log(format_status_report(final_status, out_path_dir))
+    log("=" * 72)
+
+    if fc["remaining"] == 0 and fc["infra_error"] == 0 and fc["config_error"] == 0:
+        final_exit_code = 0
+    elif fc["config_error"] > 0:
+        final_exit_code = 3
+    else:
+        final_exit_code = 2
+
+    return {
+        "exit_code": final_exit_code,
+        "total_planned": len(cells),
+        "executed": total_executed,
+        "skipped": total_skipped,
+        "total_tokens": total_tokens,
+        "total_reasoning_tokens": total_reasoning_tokens,
+        "elapsed_s": round(total_elapsed, 2),
+        "stages": stage_reports,
+        "final_status": final_status,
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI entrypoint
 # ---------------------------------------------------------------------------
@@ -1478,6 +1779,32 @@ def build_parser() -> argparse.ArgumentParser:
             "x all 3 models x free,template x seed 42; defaults --out-dir to "
             "outputs/runs/pilot_t3_1)."
         ),
+    )
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help=(
+            "Run each model as a self-audited stage (default order: "
+            "deepseek-flash -> qwen3:4b -> qwen3:8b) with automatic per-stage "
+            "retry pass on transient INFRA_ERRORs, fault isolation, and auto-advance."
+        ),
+    )
+    parser.add_argument(
+        "--stage-retry-passes",
+        type=int,
+        default=DEFAULT_STAGE_RETRY_PASSES,
+        help="Automatic --resume healing passes per stage in --staged mode (default: 1).",
+    )
+    parser.add_argument(
+        "--stage-retry-cooldown-s",
+        type=float,
+        default=DEFAULT_STAGE_RETRY_COOLDOWN_S,
+        help="Cooldown seconds before a stage auto-retry pass (default: 30).",
+    )
+    parser.add_argument(
+        "--no-keep-awake",
+        action="store_true",
+        help="Disable native Windows SetThreadExecutionState sleep/hibernation prevention.",
     )
     parser.add_argument(
         "--resume",
@@ -1616,11 +1943,14 @@ def resolve_matrix_args(args: argparse.Namespace) -> dict[str, Any]:
         if args.modes is not None
         else list(PILOT_MODES if args.pilot else CANONICAL_MODES)
     )
-    models = (
-        _split_cli_tokens(args.models)
-        if args.models is not None
-        else list(PILOT_MODELS if args.pilot else CANONICAL_MODELS)
-    )
+    if args.models is not None:
+        models = _split_cli_tokens(args.models)
+    elif args.pilot:
+        models = list(PILOT_MODELS)
+    elif getattr(args, "staged", False):
+        models = list(STAGED_DEFAULT_MODELS)
+    else:
+        models = list(CANONICAL_MODELS)
     codegen_modes = (
         _split_cli_tokens(args.codegen_modes)
         if args.codegen_modes is not None
@@ -1720,14 +2050,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     has_local_cells = any(cell.is_local for cell in cells)
-    ollama_mgr: OllamaManager | None = None
-    if has_local_cells:
-        effective_ollama_url = (
-            args.ollama_base_url
-            or os.environ.get("OLLAMA_BASE_URL")
-            or "http://127.0.0.1:11434/v1"
-        )
-        ollama_mgr = OllamaManager(
+    effective_ollama_url = (
+        args.ollama_base_url
+        or os.environ.get("OLLAMA_BASE_URL")
+        or "http://127.0.0.1:11434/v1"
+    )
+
+    def _make_ollama_mgr() -> OllamaManager:
+        return OllamaManager(
             base_url=effective_ollama_url,
             ollama_bin=args.ollama_bin,
             models_dir=args.ollama_models_dir,
@@ -1737,6 +2067,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             manage_server=not args.no_manage_ollama,
         )
 
+    keep_awake = not getattr(args, "no_keep_awake", False)
+    if getattr(args, "staged", False):
+        result = run_staged_matrix(
+            cells,
+            out_dir=out_dir,
+            resume=args.resume,
+            baselines_path=args.baselines_path,
+            ollama_manager_factory=_make_ollama_mgr if has_local_cells else None,
+            ollama_base_url=args.ollama_base_url,
+            eval_timeout_s=args.timeout_s,
+            llm_timeout_s=args.llm_timeout_s,
+            max_consecutive_config_errors=args.max_consecutive_config_errors,
+            max_consecutive_infra_errors=args.max_consecutive_infra_errors,
+            stage_retry_passes=args.stage_retry_passes,
+            stage_retry_cooldown_s=args.stage_retry_cooldown_s,
+            keep_awake=keep_awake,
+        )
+        return int(result["exit_code"])
+
+    ollama_mgr = _make_ollama_mgr() if has_local_cells else None
     result = run_matrix(
         cells,
         out_dir=out_dir,
@@ -1747,6 +2097,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         llm_timeout_s=args.llm_timeout_s,
         max_consecutive_config_errors=args.max_consecutive_config_errors,
         max_consecutive_infra_errors=args.max_consecutive_infra_errors,
+        keep_awake=keep_awake,
     )
     return int(result["exit_code"])
 

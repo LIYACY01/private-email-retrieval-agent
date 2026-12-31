@@ -662,3 +662,150 @@ def test_cli_dry_run_and_check_status(tmp_path: Path, capsys: pytest.CaptureFixt
     out_stat = capsys.readouterr().out
     assert "completed=0/12" in out_stat
     assert "missing=12" in out_stat
+
+
+# ---------------------------------------------------------------------------
+# 5. WindowsKeepAwake & --staged auto-audited 3-stage overnight pipeline
+# ---------------------------------------------------------------------------
+
+
+def test_windows_keep_awake_sets_and_releases_execution_state() -> None:
+    calls: list[int] = []
+
+    def fake_set_state(flags: int) -> int:
+        calls.append(flags)
+        return 1
+
+    with exp.WindowsKeepAwake(
+        enabled=True,
+        platform_name="win32",
+        set_state_fn=fake_set_state,
+        log_fn=lambda _m: None,
+    ) as guard:
+        assert guard.active is True
+    assert guard.active is False
+    assert calls == [
+        exp.ES_CONTINUOUS | exp.ES_SYSTEM_REQUIRED,
+        exp.ES_CONTINUOUS,
+    ]
+
+    # Disabled mode must make zero calls
+    calls.clear()
+    with exp.WindowsKeepAwake(
+        enabled=False,
+        platform_name="win32",
+        set_state_fn=fake_set_state,
+        log_fn=lambda _m: None,
+    ) as guard_off:
+        assert guard_off.active is False
+    assert calls == []
+
+
+def test_staged_matrix_auto_audits_heals_infra_and_isolates_stage_errors(
+    tmp_path: Path,
+) -> None:
+    # Default --staged model order is cloud -> qwen3:4b -> qwen3:8b
+    parser = exp.build_parser()
+    args = parser.parse_args(["--staged"])
+    resolved = exp.resolve_matrix_args(args)
+    assert resolved["models"] == ["deepseek-flash", "qwen3:4b", "qwen3:8b"]
+
+    cells = exp.build_experiment_matrix(
+        out_dir=tmp_path,
+        scenarios=["A"],
+        modes=["V0", "V1", "V2"],
+        models=["deepseek-flash", "qwen3:4b", "qwen3:8b"],
+        codegen_modes=["template"],
+        seeds=[42],
+    )
+    assert len(cells) == 9  # 3 per stage
+
+    # Simulate:
+    # - Stage 1 (deepseek-flash): trips CONFIG_ERROR x 3 -> isolated! Must NOT block Stages 2 & 3.
+    # - Stage 2 (qwen3:4b): 1st cell fails once with INFRA_ERROR, then succeeds on auto-retry pass!
+    # - Stage 3 (qwen3:8b): all 3 succeed on first pass.
+    q4_v0_attempts = 0
+    servers: list[FakeOllamaServer] = []
+
+    def make_mgr() -> exp.OllamaManager:
+        srv = FakeOllamaServer(initially_alive=False, tags=["qwen3:4b", "qwen3:8b"])
+        servers.append(srv)
+        return exp.OllamaManager(
+            ollama_bin="fake-ollama",
+            log_path=tmp_path / f"ollama_{len(servers)}.log",
+            http_fn=srv.http,
+            popen_fn=srv.popen,
+            sleep_fn=lambda _s: None,
+            log_fn=lambda _m: None,
+        )
+
+    def fake_run_agent(**kwargs: Any) -> dict[str, Any]:
+        nonlocal q4_v0_attempts
+        model = kwargs["model"]
+        mode = kwargs["mode"]
+        out_p = Path(kwargs["out_path"])
+        if model == "deepseek-flash":
+            trace = _make_trace(
+                scenario_id=kwargs["scenario_id"],
+                mode=mode,
+                codegen_mode=kwargs["codegen_mode"],
+                model=model,
+                seed=kwargs["seed"],
+                final_status="CONFIG_ERROR",
+                final_bucket="CONFIG_ERROR",
+            )
+            atomic_write_json(out_p, trace)
+            return trace
+        if model == "qwen3:4b" and mode == "V0":
+            q4_v0_attempts += 1
+            if q4_v0_attempts == 1:
+                trace = _make_trace(
+                    scenario_id=kwargs["scenario_id"],
+                    mode=mode,
+                    codegen_mode=kwargs["codegen_mode"],
+                    model=model,
+                    seed=kwargs["seed"],
+                    final_status="INFRA_ERROR",
+                    final_bucket="INFRA_ERROR",
+                )
+                atomic_write_json(out_p, trace)
+                return trace
+        trace = _make_trace(
+            scenario_id=kwargs["scenario_id"],
+            mode=mode,
+            codegen_mode=kwargs["codegen_mode"],
+            model=model,
+            seed=kwargs["seed"],
+            final_bucket="SUCCESS",
+        )
+        atomic_write_json(out_p, trace)
+        return trace
+
+    res = exp.run_staged_matrix(
+        cells,
+        out_dir=tmp_path,
+        resume=True,
+        ollama_manager_factory=make_mgr,
+        stage_retry_passes=1,
+        stage_retry_cooldown_s=0.0,
+        run_agent_fn=fake_run_agent,
+        log_fn=lambda _m: None,
+        sleep_fn=lambda _s: None,
+        keep_awake=False,
+    )
+    assert len(res["stages"]) == 3
+    # Stage 1 failed (isolated), Stage 2 auto-healed via retry pass, Stage 3 passed cleanly
+    assert res["stages"][0]["model"] == "deepseek-flash"
+    assert res["stages"][0]["status"] == "INCOMPLETE"
+    assert res["stages"][0]["config_error"] == 3
+    assert res["stages"][1]["model"] == "qwen3:4b"
+    assert res["stages"][1]["status"] == "PASS"
+    assert res["stages"][1]["retry_passes_used"] == 1
+    assert res["stages"][2]["model"] == "qwen3:8b"
+    assert res["stages"][2]["status"] == "PASS"
+    assert res["stages"][2]["retry_passes_used"] == 0
+    assert res["final_status"]["counts"]["completed"] == 6
+    assert res["exit_code"] == 3  # Stage 1 still has config errors
+    # Every local Ollama manager stopped cleanly leaving VRAM empty
+    assert all(srv.loaded == {} for srv in servers)
+
