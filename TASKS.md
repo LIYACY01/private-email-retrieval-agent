@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 2 已通关（v2-agent 已锁死）→ 待启动 Phase 3` ｜ **最新 Git Tag**：`v2-agent` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 3 推进中（T3.1 已完成 → 待验收后启动 T3.2 全矩阵实验）` ｜ **最新 Git Tag**：`v2-agent` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -89,9 +89,16 @@
 
 ## Phase 3：受控全矩阵实验与数据冻结（Day 8–10：01/03–01/05）
 
-- [ ] **T3.1 编写矩阵调度器并单轮试跑核对 Token 成本与日志格式**（`scripts/run_experiments.py --pilot`，内置 Ollama `OLLAMA_CONTEXT_LENGTH=12288` + FA + `q8_0` KV 托管、串行显存卸载与 `--resume` 断点续跑）
+- [x] **T3.1 编写矩阵调度器并单轮试跑核对 Token 成本与日志格式**（`scripts/run_experiments.py` + `tests/test_run_experiments.py`）
+  - 产出：`scripts/run_experiments.py`（完整支持方案 X 216 格矩阵、模型最外层串行排布、`outputs/baselines/non_llm_baselines.json` 启动核验、切片过滤 `--pilot`/`--resume`/`--models`/`--scenarios`/`--modes`/`--codegen-modes`/`--seeds`/`--out-dir`/`--dry-run`/`--check-status`，及 4 项过夜硬保险：Ollama 自动拉起与 `/api/ps` 严格校验 `ctx>=12288` + `100% GPU`、每格 1s 探活与崩溃自启 + 切模强制 `keep_alive=0` 卸载显存、连续 3 格 `CONFIG_ERROR`/5 格 `INFRA_ERROR` 自动熔断、原子落盘与 `runner_progress.jsonl` 实时进度/ETA）与 `tests/test_run_experiments.py`（12 项单测）。
+  - 单测验收（GPU 实验机 `kaggle` 环境，`pytest tests -v`）：**`107 passed in 74.14s`**（原有 95 项 + 新增 12 项全绿）。
+  - 精简 `--pilot` 端到端彩排（`outputs/runs/pilot_t3_1/`，独立隔离不污染 `exp_v1/`；12 格：`场景 A/C × V1 × qwen3:4b / qwen3:8b / deepseek-flash × free/template × seed=42`）：
+    - 全程耗时 **`13m49s`**（`exit_code=0`，`12/12` 完成，`0 INFRA_ERROR`、`0 CONFIG_ERROR`，`SUCCESS=5/12`）；Ollama 托管按 `ctx=12288, fa=1, kv=q8_0, max_loaded=1` 自动拉起，实测 `qwen3:4b`（`3.64 GB`, `100.0% GPU`）→ `keep_alive=0` 卸载 → `qwen3:8b`（`5.75 GB`, `100.0% GPU`）→ 卸载 → 云端 `deepseek-flash` → 退出干净停机；
+    - 账单与分模型耗时：`qwen3:4b` 4 格 `384.6s`（`26,988 tok` / 思考 `22,818`，场景 C `template` 1 轮 `SUCCESS` `FQPS=979.72`）；`qwen3:8b` 4 格 `381.1s`（`19,158 tok` / 思考 `14,974`，场景 A 双模式 `SUCCESS`）；`deepseek-flash` 4 格 `62.9s`（`12,537 tok` / 思考 `8,158`，场景 A 双模式 `SUCCESS`；总计 `58,683 tok` / 思考 `45,950`）；
+    - **T3.2 全 216 格实测外推预算**：单本地模型约 `180–216` 轮 → `qwen3:4b` 约 **`4.8–5.8h`**、`qwen3:8b` 约 **`4.5–5.7h`**（双本地合计约 **`9.3–11.5h`**，建议按模型分两次或整夜挂机跑）；云端 `deepseek-flash` 约 **`0.8–1.4h`**（约 `550k–850k` tokens）；
+    - 复跑与报表验收：`--pilot --check-status` 精确报 `completed=12/12`；`--pilot --resume` **`1.08s` 跳过 12/12 格（0 次 Ollama 启动）**；喂给 `python -m src.reporter` 导出至 `.local_data/pilot_t3_1_report/`，**`valid_runs=12, excluded_total=0, warnings=0`**，全部 13 个产物（3 图 PNG+PDF、3 表 MD+CSV、`summary.json`）均非空；脱敏扫描新增文件 `0 HITS`。
 - [ ] **T3.2 运行完整受控矩阵（方案 X：3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档全推理模型 `qwen3:4b / qwen3:8b / deepseek-flash` × `free & template` 双模式 × 3 次重复；保留 `qwen2.5-coder:3b/7b` 预实验对照）**
-  - **2027-01-04 硬止损检查点**：检查全矩阵进度与失败桶分布（预计本地双模型挂机 ~7h、云端 ~1.5h），`qwen3:4b` 与 `qwen3:8b` 严格串行卸载运行。
+  - **2027-01-04 硬止损检查点**：检查全矩阵进度与失败桶分布（按 T3.1 实测校准：双本地模型串行挂机约 `9.3–11.5h`、云端约 `0.8–1.4h`），`qwen3:4b` 与 `qwen3:8b` 严格串行卸载运行。
 - [ ] **T3.3 导出全部 300 DPI 核心 3 图 2 表并冻结数据** — 挑出场景 C「专家 vs Agent 轨迹对照」样本；打 Tag **`v3-exp-frozen`**。
 
 ---
