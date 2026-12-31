@@ -1,0 +1,59 @@
+# 期末报告写作素材与论证备忘（WRITING_NOTES.md）
+
+> **用途**：沉淀实验推进中发现的高含金量学术论证、负结果演进逻辑、工程避坑实证与原始 JSON 数据锚点。**在 Phase 4（`T4.1` 撰写报告与 `T4.2` Gate 3 文数审计）启动前，AI 必须先读取本文件**，将下列素材有机融入论文对应章节。
+
+---
+
+## 1. 核心素材一：本地模型选型演进与“非推理 vs 推理”预实验对照
+
+### 1.1 为什么从 `qwen2.5-coder:3b/7b` 演进为 `qwen3:4b/8b`？（问题驱动叙事）
+本项目最初设计了消费级 8 GB 显卡本地代码模型梯队（`qwen2.5-coder:3b` / `7b`）与云端推理模型（`deepseek-flash`）的端云对照。在 Phase 2 场景 C（`enron_30k`，`Recall@10 >= 0.85`，`serving_peak_wset_mb <= 70.0 MB`）的预实验冒烟中，**同一 8 GB 显卡上出现了极具启发性的能力分水岭**：
+
+| 预实验对照模型与模式 | 原始轨迹锚点（`outputs/runs/`） | 思考 / 总 Token | 实测耗时 | 最终判定与最佳指标 | 关键行为特征 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `qwen2.5-coder:3b` (`free`) | `t2_4_smoke_v2/C_V2_free_qwen2.5-coder_3b_s42.json` | `0 / 7,258` | `12.0s` | `MEMORY_EXCEEDED`（`ivf_flat`, `98.08 MB`） | 2 次误把历史账本当 JSON 输出（`PARSE_ERROR`）、1 次 `NameError`，全程未离开 `ivf_flat` |
+| `qwen2.5-coder:7b` (`free`) | `t2_4_smoke_v2/C_V2_free_qwen2.5-coder_7b_s42.json` | `0 / 7,408` | `20.1s` | `RECALL_BELOW_TARGET`（`ivf_pq(m=16)`, `R=0.3205`, `58.98 MB`） | 在 `ivf_pq(m=8)` 与 `m=16` 间反复横跳 5 轮，始终未切换算法族 |
+| `qwen2.5-coder:7b` (`template`) | `t2_4_smoke_v3/C_V2_template_qwen2.5-coder_7b_s42.json` | `0 / 6,882` | `59.6s` | `RECALL_BELOW_TARGET`（`ivf_pq(m=32)`, `R=0.4110`, `69.72 MB`） | 5 轮零语法错，但一直局限于 `ivf_pq` 内部把 `m` 从 `8→16→32→64` 硬调（第 5 轮反撞 `109.43 MB`），始终未跨家族尝试 `ivf_sq8` |
+| **`qwen3:4b` (`template`, 修复后)** | `t2_4_smoke_v3/C_V2_template_qwen3_4b_s42.json` | **`15,116 / 18,789`** | `316.7s` | ✅ **`SUCCESS`（3 轮）**：`ivf_sq8(1000,100)`，`R=0.9425`, `67.76 MB`, **`FQPS=988.61`** (62.9% Oracle) | 参数量仅为 7B 的约一半（`3.64 GB` VRAM, `100% GPU`）：第 1 轮 `ivf_pq` 超时 → 第 2 轮 `hnsw` 爆内存（`128.03 MB`）→ 第 3 轮自主切换 `ivf_sq8` 破局，**轮次、Token 与 FQPS 均小幅反超云端** |
+| **`qwen3:8b` (`free`, 修复后)** | `t2_4_smoke_v3/C_V2_free_qwen3_8b_s42.json` | **`22,007 / 29,489`** | `580.5s` | `SUBOPTIMAL_PARAMS`（5 轮）：`ivf_sq8(200,150)`，`R=0.9940`, `65.97 MB`, `FQPS=206.57` | **5/5 轮零语法/解析/截断错**（`5.75 GB` VRAM, `100% GPU`），第 4 轮自主发现 `ivf_sq8` 过内存线，纯自由写码表现追平云端 `free` 模式 |
+| **`qwen3:8b` (`template`, 修复后)** | `t2_4_smoke_v3/C_V2_template_qwen3_8b_s42.json` | **`18,982 / 25,560`** | `482.7s` | `SUBOPTIMAL_PARAMS`（5 轮）：`ivf_sq8(1000,200)`，`R=0.9820`, `67.98 MB`, `FQPS=542.71` (34.5% Oracle) | 第 3 轮自主切换 `ivf_sq8` 过内存线；第 4/5 轮误尝试 `exact`/`hnsw` 爆内存，**AIDE `best-so-far` 确定性交付规则成功兜底防回退** |
+| **`deepseek-flash` (`template`, 云端)** | `t2_4_smoke_v3/C_V2_template_cloud_s42.json` | **`25,371 / 30,592`** | `153.8s` | ✅ **`SUCCESS`（4 轮）**：`ivf_sq8(512,64)`，`R=0.9305`, `66.91 MB`, `FQPS=943.14` (60.0% Oracle) | 经典 4 轮自修正：`hnsw` (106 MB) → `ivf_pq(m=96)` (83.5 MB) → 第 3 轮思考超 12k 截断 → 第 4 轮切 `ivf_sq8` 达标 |
+| `deepseek-flash` (`free`, 云端) | `t2_4_smoke_v2/C_V2_free_cloud_s42.json` | `46,034 / 53,429` | `226.2s` | `SUBOPTIMAL_PARAMS`（5 轮）：`ivf_sq8(64,24)`，`R=0.9530`, `66.01 MB`, `FQPS=402.86` | 第 2 轮发现 `ivf_sq8`，但第 3 轮过度思考撞 `12,288` 截断白损一轮 |
+
+### 1.2 写作归因红线（必须这样严谨表述，避免审稿人抓混杂变量）
+- **保留全部 `qwen2.5-coder:3b/7b` 轨迹作为“预实验非推理对照（Pilot Non-Reasoning Diagnostic）”**，绝不删除隐藏。
+- **严禁武断写成**“7B 失败全部是因为没有推理能力”。
+- **推荐学术表述**：
+  1. **核心机制**：在严格纯代码 / 纯 JSON 格式契约下，缺乏独立测试时思考通道（Test-Time Compute / hidden reasoning trace）的非推理小模型（`reasoning_tokens = 0`）极易陷入同算法族内的局部超参微调惯性（如 `ivf_pq` 调 `m`），难以结合体检统计量（`est_intrinsic_dim_90pct = 217`）完成**跨算法族（`ivf_pq → ivf_sq8`）的离散架构跃迁**。
+  2. **诚实披露两大混杂边界（Limitations / Threats to Validity）**：① 严格禁止输出散文的 `SYSTEM_PROMPT` 实际上没收了非推理模型的显式 CoT 草稿纸，而推理模型拥有独立的 `<think>` 思考通道不受格式禁令影响；② `qwen2.5-coder` 与 `qwen3` 存在一代预训练数据与基座架构差异，不能将全部增益 100% 归因于推理链本身。
+  3. **主矩阵对齐理由**：因此正式受控主矩阵将本地两档升级为 `qwen3:4b` 与 `qwen3:8b`，使「本地 4B / 本地 8B / 云端 `deepseek-flash`」**三档统一为推理模型**，消除“推理 vs 非推理”混杂变量；同时保留 `qwen2.5-coder:3b/7b` 预实验负结果作为模型选型动机与 Test-Time Compute 价值的直观旁证。
+  4. *(可选加分点)*：若 Phase 3 主矩阵完成后仍有空闲时间，可对同一权重 `qwen3:4b` 或 `qwen3:8b` 关闭 thinking 模式补跑 1 条场景 C 对照，在同一基座权重上纯净剥离思考链净增益。
+
+---
+
+## 2. 核心素材二：本地推理 Agent 的 4 项系统工程避坑实证（适合写入“系统实现与实验配置”节）
+
+在将 `qwen3:4b/8b` 接入本机 8 GB 显存闭环的过程中，冒烟对比（`t2_4_smoke_v2` vs `t2_4_smoke_v3`）暴露出 4 项极易导致静默失真或彻底失效的系统工程坑——证明**“推理模型 + 特化 Harness 工程”缺一不可**：
+
+1. **Ollama OpenAI 兼容层静默忽略 `options.num_ctx` 导致 KV 溢窗失忆**：
+   - 现象：`t2_4_smoke_v2` 中请求体传了 `options.num_ctx=8192`，实测 `/api/ps` 显示实际窗口仍锁定在默认 `ctx=4096`，导致思考刚超 3,000 token 就将 System Prompt 顶出 KV Cache，`qwen3:8b` 失忆输出通用教程散文。
+   - 解决与实证：服务端显式配置 `OLLAMA_CONTEXT_LENGTH=12288` + `OLLAMA_FLASH_ATTENTION=1` + `OLLAMA_KV_CACHE_TYPE=q8_0`，实测 `qwen3:4b`（`3.64 GB`）与 `qwen3:8b`（`5.75 GB`）均在 8 GB 显存上实现 **`100% GPU` 驻留、`ctx=12288`**，彻底消除失忆散文。
+2. **推理模型严禁贪心解码（`temperature=0.0`）**：
+   - 现象：`t2_4_smoke_v2` 中 `qwen3:4b` 在 `temperature=0.0` 下 5/5 轮陷入思考复读死循环，全部撞 `6144` 截断、输出空字符串（耗时 `470.8s`）。
+   - 解决与实证：改为 Qwen3 官方 Thinking 写码推荐采样参数（`temperature=0.6`, `top_p=0.95`, `top_k=20`）并设 `max_tokens=8192` 后，`qwen3:4b (template)` 3 轮拿下 `SUCCESS`，`qwen3:8b (free)` 达到 5/5 轮零语法错、零截断。
+3. **跨 Provider 推理 Token 口径对齐（防经济学图表失真）**：
+   - 现象：云端 `deepseek-flash` 通过 `usage.completion_tokens_details.reasoning_tokens` 上报思考开销（占输出 95–98%），而 Ollama `/v1` 将思考文本放在 `message.reasoning`、不填 `completion_tokens_details`，导致初版日志将本地 Qwen3 误记为 `reasoning_tokens=0`。
+   - 解决：在 Harness 中统一提取 `message.reasoning` 并剥离残留 `<think>` 块，按空正文精确等于 `completion_tokens`、非空正文按字符比例估算，并在轨迹中显式标注 `reasoning_tokens_source`（`api` / `exact_empty_content` / `estimated_from_reasoning_field`），保证 Token 经济学对比透明可审计。
+4. **`1D` 无状态上下文对未解析长散文的防膨胀截断**：
+   - 现象：未解析（`PARSE_ERROR`）轮次若把 3,500 字原始回复原样塞入 Block 3，会使下一轮上下文暴涨至 >2,100 prompt tokens 引发窗口溢出。
+   - 解决：对未解析输出在 Block 3 硬截断至 `<= 400` 字符并在 Block 4 注入 `FORMAT_GUARD`，死守 `1D` 恒定上下文预算承诺。
+
+---
+
+## 3. 其余已验证高含金量写作亮点索引（持续追加）
+
+- **Phase 1 反直觉实证①（高内在维导致 PQ 失效 + SQ8 在线内存反超 PQ）**：Enron 384 维向量的 90% PCA 内在维度高达 `211–217` 维，`ivf_pq(m<=96)` 全部不达 `Recall@10 >= 0.85`；而磁盘更大的 `ivf_sq8`（`11.41 MB`）在线峰值内存（`64.87±0.06 MB`）反而比 `ivf_pq(m=128)`（磁盘 `4.45 MB`，在线 `82.76±0.21 MB`）低 `17.2 MB`（见 `outputs/figures/baselines/enron_30k_pq_vs_sq8_sweep.png`）。
+- **Phase 1 反直觉实证②（为什么必须双阶段隔离子进程测内存）**：`ivf_pq(m=32)` 离线建库峰值内存高达 `340.98 MB`（全场最高），但独立在线服务进程仅 `61.29 MB`（全场最低），单进程测内存会彻底颠倒算法内存排序。
+- **Phase 1 通道 2 业务实证**：30 条编号/罕见词/元数据查询上，`bm25_hybrid` 在 3k/30k 均达 `30/30`（100%、0 过滤违规），纯向量 `exact` 仅 `9/30`（编号类 `0/10`）。
+- **Phase 2 公平性实证（过度思考不豁免）**：云端 `deepseek-flash` 在场景 C 出现单轮思考耗尽 `12,288` token 的 `LENGTH_TRUNCATED`（Overthinking 现象），评测框架坚持如实扣 1 轮计入能力失败桶而非给云端开免费重试外挂，保证端云公平。
+- **Phase 2 架构实证（`free` 自由写码 vs `template` 结构化路由）**：自由写码模式在严苛场景 C 下易受语法/参数边界错与过度思考拖累；`template` 结构化路由剥离样板代码噪声后，使本地 4B 与云端模型均成功稳定破局，同时 `AIDE best-so-far` 确定性交付规则在 `qwen3:8b (template)` 中实证避免了第 4/5 轮探索失败引发的性能回退。

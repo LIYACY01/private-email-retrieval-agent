@@ -1487,3 +1487,37 @@ def test_gate2b_duplicate_seed_dedup_and_numeric_seed_pairing() -> None:
     assert _csv_cell("-0.3333") == "-0.3333"
     assert _csv_cell("-cmd") == "'-cmd"
 
+
+def test_reporter_python_m_entrypoint(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    out_figs = tmp_path / "figs"
+    out_reps = tmp_path / "reps"
+    empty_runs = tmp_path / "runs"
+    empty_runs.mkdir()
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "src.reporter",
+            "--runs-dir",
+            str(empty_runs),
+            "--baselines-dir",
+            str(tmp_path / "missing_baselines"),
+            "--out-figures-dir",
+            str(out_figs),
+            "--out-reports-dir",
+            str(out_reps),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "Report bundle exported:" in proc.stdout
+    assert (out_reps / "summary.json").is_file()
+    assert (out_figs / "fig1_pareto_frontiers.png").is_file()
+

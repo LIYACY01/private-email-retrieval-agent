@@ -29,6 +29,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.agent_loop import (  # noqa: E402
+    default_llm_timeout_for_provider,
+    default_max_tokens_for_provider,
     normalize_mode,
     resolve_llm_config,
     run_agent,
@@ -66,17 +68,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        choices=("cloud", "ollama", "ollama_7b", "ollama_3b"),
+        choices=(
+            "cloud",
+            "ollama",
+            "ollama_7b",
+            "ollama_3b",
+            "ollama_qwen3_4b",
+            "ollama_qwen3_8b",
+        ),
         default="cloud",
     )
     parser.add_argument("--model", type=str, default=None)
     parser.add_argument("--base-url", type=str, default=None)
     parser.add_argument("--temperature", type=float, default=None)
-    parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--top-p", type=float, default=None)
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="Max completion tokens (default: 12288 cloud, 8192 ollama qwen3, 4096 other ollama).",
+    )
     parser.add_argument("--max-rounds", type=int, default=None)
     parser.add_argument("--no-early-stop", action="store_true")
     parser.add_argument("--timeout-s", type=float, default=60.0)
-    parser.add_argument("--llm-timeout-s", type=float, default=120.0)
+    parser.add_argument(
+        "--llm-timeout-s",
+        type=float,
+        default=None,
+        help="HTTP timeout per LLM call (default: 300s ollama, 180s cloud).",
+    )
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -149,6 +169,16 @@ def main(argv: list[str] | None = None) -> int:
             / f"{args.scenario}_{canonical_mode}_{args.codegen_mode}_{safe_model}.json"
         )
 
+    eff_max_tokens = (
+        default_max_tokens_for_provider(args.provider, model_name)
+        if args.max_tokens is None
+        else int(args.max_tokens)
+    )
+    eff_llm_timeout_s = (
+        default_llm_timeout_for_provider(args.provider)
+        if args.llm_timeout_s is None
+        else float(args.llm_timeout_s)
+    )
     payload = run_agent(
         scenario_id=args.scenario,
         mode=canonical_mode,
@@ -158,7 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         base_url=cfg.get("base_url"),
         api_key=cfg.get("api_key"),
         temperature=args.temperature,
-        max_tokens=args.max_tokens,
+        top_p=args.top_p,
+        max_tokens=eff_max_tokens,
         max_rounds=args.max_rounds,
         early_stop=not args.no_early_stop,
         timeout_s=args.timeout_s,
@@ -166,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         resume=args.resume,
         seed=args.seed,
         extra_body=cfg.get("extra_body"),
-        llm_timeout_s=args.llm_timeout_s,
+        llm_timeout_s=eff_llm_timeout_s,
     )
 
     print(

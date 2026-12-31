@@ -509,3 +509,76 @@ def test_enron_30k_ivf_sq8_clears_scenario_c_thresholds(tmp_path: Path) -> None:
     assert sq8_res["feasible"] is True
     assert sq8_res["recall_at_10"] >= 0.85
     assert sq8_res["serving_peak_wset_mb"] <= 70.0
+
+
+def test_gate2c_evaluator_hardening_and_env_strip(tmp_path: Path) -> None:
+    from src.evaluator import _run_worker_subprocess
+    from src.sandbox_ast import strip_sensitive_env
+
+    # MINOR-6: non-integer dtype rejected in compute_recall_at_k
+    gt_i = np.array([[0, 1, 2]], dtype=np.int64)
+    with pytest.raises(ValueError, match="integer dtype"):
+        compute_recall_at_k(np.array([[0.9, 1.1, 2.2]], dtype=np.float32), gt_i, k=3)
+    with pytest.raises(ValueError, match="integer dtype"):
+        compute_recall_at_k(np.array([[True, False, True]]), gt_i, k=3)
+
+    # MINOR-3: strip_sensitive_env removes secret keys while preserving benign vars
+    cleaned = strip_sensitive_env(
+        {
+            "LLM_API_KEY": "sk-dummy",
+            "MY_SECRET": "x",
+            "OAUTH_ACCESS_TOKEN": "y",
+            "DB_PASSWORD": "z",
+            "NORMAL_VAR": "keep",
+        }
+    )
+    assert cleaned == {"NORMAL_VAR": "keep"}
+
+    # MINOR-4: corrupted result JSON produces structured ERROR dict instead of crash
+    bad_dir = tmp_path / "corrupt_res"
+    bad_dir.mkdir()
+    (bad_dir / "serve_result.json").write_text("{truncated", encoding="utf-8")
+    res = _run_worker_subprocess(
+        "serve",
+        {"engine_name": "exact"},
+        work_dir=bad_dir,
+        timeout_s=15.0,
+    )
+    assert res["ok"] is False
+    assert res["status"] == "ERROR"
+
+
+@pytest.mark.skipif(not BENCH_30K.is_dir(), reason="enron_30k frozen snapshot missing")
+def test_bridge_worker_sq8_clears_scenario_c_70mb_parity(tmp_path: Path) -> None:
+    from src.agent_loop import evaluate_generated_code
+
+    sq8_code = (
+        "import numpy as np\n"
+        "import faiss\n"
+        "def build_index(vectors):\n"
+        "    x = np.ascontiguousarray(vectors, dtype=np.float32)\n"
+        "    dim = int(x.shape[1])\n"
+        "    q = faiss.IndexFlatL2(dim)\n"
+        "    idx = faiss.IndexIVFScalarQuantizer(q, dim, 128, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2)\n"
+        "    idx.train(x)\n"
+        "    idx.add(x)\n"
+        "    return idx\n"
+        "def search_index(index, query_vectors, k):\n"
+        "    index.nprobe = 16\n"
+        "    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n"
+        "    _, ids = index.search(q, int(k))\n"
+        "    return ids.astype(np.int64)\n"
+    )
+    res = evaluate_generated_code(
+        sq8_code,
+        BENCH_30K,
+        r_target=0.85,
+        m_limit=70.0,
+        tmp_root=tmp_path,
+    )
+    assert res["ok"] is True, res
+    assert res["loaded_raw_vectors"] is False
+    assert res["loaded_gt"] is False
+    assert res["base_wset_mb"] is not None and res["base_wset_mb"] < 55.0
+    assert res["serving_peak_wset_mb"] <= 70.0
+    assert res["feasible"] is True

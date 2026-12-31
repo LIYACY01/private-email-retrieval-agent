@@ -1,0 +1,523 @@
+{
+  "schema_version": "1.0",
+  "aggregation": {
+    "schema_version": "1.0",
+    "exclusion_counts": {
+      "total_input_records": 3,
+      "invalid_json_files": 0,
+      "invalid_trace_records": 0,
+      "infra_error_runs": 0,
+      "config_error_runs": 0,
+      "duplicate_seed_runs": 0,
+      "excluded_total": 0,
+      "valid_runs": 3
+    },
+    "duplicate_seed_warnings": [],
+    "excluded_error_tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "reasoning_tokens": 0,
+      "total_tokens": 0,
+      "infra_retries": 0
+    },
+    "invalid_files": [],
+    "cells": [
+      {
+        "scenario_id": "A",
+        "model": "deepseek-flash",
+        "mode": "V2",
+        "codegen_mode": "free",
+        "n_valid": 1,
+        "n_runs_total_in_cell": 1,
+        "excluded_infra_error": 0,
+        "excluded_config_error": 0,
+        "excluded_invalid": 0,
+        "excluded_duplicate_seed": 0,
+        "k_success": 1,
+        "success_count_str": "1/1",
+        "pass_at_1": 1.0,
+        "pass_at_1_ci95": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_at_3": null,
+        "pass_pow_3": null,
+        "round1_success_count": 1,
+        "round1_success_rate": 1.0,
+        "final_last_success_count": 1,
+        "final_last_pass_at_1": 1.0,
+        "final_last_ci95": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "n_runs_with_any_success": 1,
+        "regressed_after_success_count": 0,
+        "regression_rate": 0.0,
+        "regression_rate_given_success": 0.0,
+        "best_gt_last_fqps_count": 0,
+        "best_gt_last_fqps_rate": 0.0,
+        "best_fqps_values": [
+          14176.74
+        ],
+        "best_fqps_median": 14176.74,
+        "best_fqps_min": 14176.74,
+        "best_fqps_max": 14176.74,
+        "best_fqps_norm_median": 0.5341,
+        "last_fqps_values": [
+          14176.74
+        ],
+        "last_fqps_median": 14176.74,
+        "last_fqps_min": 14176.74,
+        "last_fqps_max": 14176.74,
+        "last_fqps_norm_median": 0.5341330342304286,
+        "outcome_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 0,
+          "SUCCESS": 1
+        },
+        "outcome_bucket_shares": {
+          "SYNTAX_OR_API_ERROR": 0.0,
+          "MEMORY_EXCEEDED": 0.0,
+          "RECALL_BELOW_TARGET": 0.0,
+          "SUBOPTIMAL_PARAMS": 0.0,
+          "SUCCESS": 1.0
+        },
+        "n_failed": 0,
+        "failure_only_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 0
+        },
+        "failure_only_bucket_shares": {
+          "SYNTAX_OR_API_ERROR": 0.0,
+          "MEMORY_EXCEEDED": 0.0,
+          "RECALL_BELOW_TARGET": 0.0,
+          "SUBOPTIMAL_PARAMS": 0.0
+        },
+        "round_outcome_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 0,
+          "SUCCESS": 1
+        },
+        "round_failure_only_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 0
+        },
+        "mean_rounds_used": 1.0,
+        "tokens": {
+          "total_prompt_tokens": 1015,
+          "total_completion_tokens": 2220,
+          "total_reasoning_tokens": 2103,
+          "non_reasoning_completion_tokens": 117,
+          "total_tokens": 3235,
+          "mean_prompt_tokens": 1015.0,
+          "mean_completion_tokens": 2220.0,
+          "mean_reasoning_tokens": 2103.0,
+          "mean_total_tokens": 3235.0,
+          "reasoning_share_of_completion": 0.9472972972972973,
+          "reasoning_share_of_total": 0.6500772797527048,
+          "tokens_per_success": 3235.0,
+          "tokens_missing_runs": 0,
+          "total_llm_latency_s": 11.8359,
+          "mean_llm_latency_s": 11.8359,
+          "total_infra_retries": 0
+        }
+      },
+      {
+        "scenario_id": "B",
+        "model": "deepseek-flash",
+        "mode": "V2",
+        "codegen_mode": "free",
+        "n_valid": 1,
+        "n_runs_total_in_cell": 1,
+        "excluded_infra_error": 0,
+        "excluded_config_error": 0,
+        "excluded_invalid": 0,
+        "excluded_duplicate_seed": 0,
+        "k_success": 1,
+        "success_count_str": "1/1",
+        "pass_at_1": 1.0,
+        "pass_at_1_ci95": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_at_3": null,
+        "pass_pow_3": null,
+        "round1_success_count": 0,
+        "round1_success_rate": 0.0,
+        "final_last_success_count": 1,
+        "final_last_pass_at_1": 1.0,
+        "final_last_ci95": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "n_runs_with_any_success": 1,
+        "regressed_after_success_count": 0,
+        "regression_rate": 0.0,
+        "regression_rate_given_success": 0.0,
+        "best_gt_last_fqps_count": 0,
+        "best_gt_last_fqps_rate": 0.0,
+        "best_fqps_values": [
+          16597.3
+        ],
+        "best_fqps_median": 16597.3,
+        "best_fqps_min": 16597.3,
+        "best_fqps_max": 16597.3,
+        "best_fqps_norm_median": 0.6568,
+        "last_fqps_values": [
+          16597.3
+        ],
+        "last_fqps_median": 16597.3,
+        "last_fqps_min": 16597.3,
+        "last_fqps_max": 16597.3,
+        "last_fqps_norm_median": 0.6567759637875547,
+        "outcome_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 0,
+          "SUCCESS": 1
+        },
+        "outcome_bucket_shares": {
+          "SYNTAX_OR_API_ERROR": 0.0,
+          "MEMORY_EXCEEDED": 0.0,
+          "RECALL_BELOW_TARGET": 0.0,
+          "SUBOPTIMAL_PARAMS": 0.0,
+          "SUCCESS": 1.0
+        },
+        "n_failed": 0,
+        "failure_only_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 0
+        },
+        "failure_only_bucket_shares": {
+          "SYNTAX_OR_API_ERROR": 0.0,
+          "MEMORY_EXCEEDED": 0.0,
+          "RECALL_BELOW_TARGET": 0.0,
+          "SUBOPTIMAL_PARAMS": 0.0
+        },
+        "round_outcome_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 1,
+          "SUCCESS": 1
+        },
+        "round_failure_only_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 1
+        },
+        "mean_rounds_used": 2.0,
+        "tokens": {
+          "total_prompt_tokens": 2325,
+          "total_completion_tokens": 6301,
+          "total_reasoning_tokens": 6011,
+          "non_reasoning_completion_tokens": 290,
+          "total_tokens": 8626,
+          "mean_prompt_tokens": 2325.0,
+          "mean_completion_tokens": 6301.0,
+          "mean_reasoning_tokens": 6011.0,
+          "mean_total_tokens": 8626.0,
+          "reasoning_share_of_completion": 0.9539755594350103,
+          "reasoning_share_of_total": 0.6968467424066774,
+          "tokens_per_success": 8626.0,
+          "tokens_missing_runs": 0,
+          "total_llm_latency_s": 29.7805,
+          "mean_llm_latency_s": 29.7805,
+          "total_infra_retries": 0
+        }
+      },
+      {
+        "scenario_id": "C",
+        "model": "deepseek-flash",
+        "mode": "V2",
+        "codegen_mode": "free",
+        "n_valid": 1,
+        "n_runs_total_in_cell": 1,
+        "excluded_infra_error": 0,
+        "excluded_config_error": 0,
+        "excluded_invalid": 0,
+        "excluded_duplicate_seed": 0,
+        "k_success": 0,
+        "success_count_str": "0/1",
+        "pass_at_1": 0.0,
+        "pass_at_1_ci95": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_at_3": null,
+        "pass_pow_3": null,
+        "round1_success_count": 0,
+        "round1_success_rate": 0.0,
+        "final_last_success_count": 0,
+        "final_last_pass_at_1": 0.0,
+        "final_last_ci95": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "n_runs_with_any_success": 0,
+        "regressed_after_success_count": 0,
+        "regression_rate": 0.0,
+        "regression_rate_given_success": null,
+        "best_gt_last_fqps_count": 1,
+        "best_gt_last_fqps_rate": 1.0,
+        "best_fqps_values": [
+          402.86
+        ],
+        "best_fqps_median": 402.86,
+        "best_fqps_min": 402.86,
+        "best_fqps_max": 402.86,
+        "best_fqps_norm_median": 0.2562,
+        "last_fqps_values": [
+          0.0
+        ],
+        "last_fqps_median": 0.0,
+        "last_fqps_min": 0.0,
+        "last_fqps_max": 0.0,
+        "last_fqps_norm_median": 0.0,
+        "outcome_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 1,
+          "SUCCESS": 0
+        },
+        "outcome_bucket_shares": {
+          "SYNTAX_OR_API_ERROR": 0.0,
+          "MEMORY_EXCEEDED": 0.0,
+          "RECALL_BELOW_TARGET": 0.0,
+          "SUBOPTIMAL_PARAMS": 1.0,
+          "SUCCESS": 0.0
+        },
+        "n_failed": 1,
+        "failure_only_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 1
+        },
+        "failure_only_bucket_shares": {
+          "SYNTAX_OR_API_ERROR": 0.0,
+          "MEMORY_EXCEEDED": 0.0,
+          "RECALL_BELOW_TARGET": 0.0,
+          "SUBOPTIMAL_PARAMS": 1.0
+        },
+        "round_outcome_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 1,
+          "MEMORY_EXCEEDED": 2,
+          "RECALL_BELOW_TARGET": 1,
+          "SUBOPTIMAL_PARAMS": 1,
+          "SUCCESS": 0
+        },
+        "round_failure_only_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 1,
+          "MEMORY_EXCEEDED": 2,
+          "RECALL_BELOW_TARGET": 1,
+          "SUBOPTIMAL_PARAMS": 1
+        },
+        "mean_rounds_used": 5.0,
+        "tokens": {
+          "total_prompt_tokens": 6638,
+          "total_completion_tokens": 46791,
+          "total_reasoning_tokens": 46034,
+          "non_reasoning_completion_tokens": 757,
+          "total_tokens": 53429,
+          "mean_prompt_tokens": 6638.0,
+          "mean_completion_tokens": 46791.0,
+          "mean_reasoning_tokens": 46034.0,
+          "mean_total_tokens": 53429.0,
+          "reasoning_share_of_completion": 0.9838216751084611,
+          "reasoning_share_of_total": 0.8615920193153531,
+          "tokens_per_success": null,
+          "tokens_missing_runs": 0,
+          "total_llm_latency_s": 226.2244,
+          "mean_llm_latency_s": 226.2244,
+          "total_infra_retries": 0
+        }
+      }
+    ],
+    "v2_vs_v1_resample5": [
+      {
+        "scenario_id": "A",
+        "model": "deepseek-flash",
+        "codegen_mode": "free",
+        "available": false,
+        "reason": "missing_v1_resample5",
+        "n_v2": 1,
+        "n_v1_resample5": 0,
+        "balanced_repeats": false,
+        "unbalanced_warning": false,
+        "deltas": {
+          "pass_at_1": null,
+          "pass_at_1_last": null,
+          "pass_at_3": null,
+          "pass_pow_3": null,
+          "best_fqps_median": null,
+          "best_fqps_norm_median": null,
+          "mean_total_tokens": null,
+          "mean_reasoning_tokens": null
+        },
+        "delta_pass_at_1": null,
+        "delta_pass_at_1_last": null,
+        "delta_pass_at_3": null,
+        "delta_pass_pow_3": null,
+        "delta_best_fqps_median": null,
+        "delta_best_fqps_norm_median": null,
+        "delta_mean_total_tokens": null,
+        "delta_mean_reasoning_tokens": null,
+        "paired_seed_comparison": {
+          "n_paired_seeds": 0,
+          "v2_wins_success": 0,
+          "ties_success": 0,
+          "v1r5_wins_success": 0,
+          "v2_wins_fqps": 0,
+          "ties_fqps": 0,
+          "v1r5_wins_fqps": 0
+        }
+      },
+      {
+        "scenario_id": "B",
+        "model": "deepseek-flash",
+        "codegen_mode": "free",
+        "available": false,
+        "reason": "missing_v1_resample5",
+        "n_v2": 1,
+        "n_v1_resample5": 0,
+        "balanced_repeats": false,
+        "unbalanced_warning": false,
+        "deltas": {
+          "pass_at_1": null,
+          "pass_at_1_last": null,
+          "pass_at_3": null,
+          "pass_pow_3": null,
+          "best_fqps_median": null,
+          "best_fqps_norm_median": null,
+          "mean_total_tokens": null,
+          "mean_reasoning_tokens": null
+        },
+        "delta_pass_at_1": null,
+        "delta_pass_at_1_last": null,
+        "delta_pass_at_3": null,
+        "delta_pass_pow_3": null,
+        "delta_best_fqps_median": null,
+        "delta_best_fqps_norm_median": null,
+        "delta_mean_total_tokens": null,
+        "delta_mean_reasoning_tokens": null,
+        "paired_seed_comparison": {
+          "n_paired_seeds": 0,
+          "v2_wins_success": 0,
+          "ties_success": 0,
+          "v1r5_wins_success": 0,
+          "v2_wins_fqps": 0,
+          "ties_fqps": 0,
+          "v1r5_wins_fqps": 0
+        }
+      },
+      {
+        "scenario_id": "C",
+        "model": "deepseek-flash",
+        "codegen_mode": "free",
+        "available": false,
+        "reason": "missing_v1_resample5",
+        "n_v2": 1,
+        "n_v1_resample5": 0,
+        "balanced_repeats": false,
+        "unbalanced_warning": false,
+        "deltas": {
+          "pass_at_1": null,
+          "pass_at_1_last": null,
+          "pass_at_3": null,
+          "pass_pow_3": null,
+          "best_fqps_median": null,
+          "best_fqps_norm_median": null,
+          "mean_total_tokens": null,
+          "mean_reasoning_tokens": null
+        },
+        "delta_pass_at_1": null,
+        "delta_pass_at_1_last": null,
+        "delta_pass_at_3": null,
+        "delta_pass_pow_3": null,
+        "delta_best_fqps_median": null,
+        "delta_best_fqps_norm_median": null,
+        "delta_mean_total_tokens": null,
+        "delta_mean_reasoning_tokens": null,
+        "paired_seed_comparison": {
+          "n_paired_seeds": 0,
+          "v2_wins_success": 0,
+          "ties_success": 0,
+          "v1r5_wins_success": 0,
+          "v2_wins_fqps": 0,
+          "ties_fqps": 0,
+          "v1r5_wins_fqps": 0
+        }
+      }
+    ],
+    "v2_vs_v1_resample5_macro": [],
+    "model_macro_summary": [
+      {
+        "model": "deepseek-flash",
+        "mode": "V2",
+        "codegen_mode": "free",
+        "aggregation": "unweighted_scenario_mean",
+        "scenarios_included": [
+          "A",
+          "B",
+          "C"
+        ],
+        "n_scenarios": 3,
+        "total_valid_runs": 3,
+        "total_k_success": 2,
+        "pooled_pass_at_1": 0.6666666666666666,
+        "macro_pass_at_1": 0.6666666666666666,
+        "macro_pass_at_3": null,
+        "macro_pass_pow_3": null,
+        "macro_regression_rate": 0.0,
+        "total_tokens": 65290,
+        "total_reasoning_tokens": 54148,
+        "outcome_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 1,
+          "SUCCESS": 2
+        },
+        "failure_only_bucket_counts": {
+          "SYNTAX_OR_API_ERROR": 0,
+          "MEMORY_EXCEEDED": 0,
+          "RECALL_BELOW_TARGET": 0,
+          "SUBOPTIMAL_PARAMS": 1
+        }
+      }
+    ],
+    "has_llm_runs": true
+  },
+  "non_llm_baselines_loaded": true,
+  "has_llm_runs": true,
+  "warnings": [],
+  "artifacts": {
+    "summary_json": "outputs/reports/t2_4_smoke_v2/summary.json",
+    "table1_channel2_bm25_md": "outputs/reports/t2_4_smoke_v2/table1_channel2_bm25.md",
+    "table1_channel2_bm25_csv": "outputs/reports/t2_4_smoke_v2/table1_channel2_bm25.csv",
+    "table2_ablation_and_economics_md": "outputs/reports/t2_4_smoke_v2/table2_ablation_and_economics.md",
+    "table2_ablation_and_economics_csv": "outputs/reports/t2_4_smoke_v2/table2_ablation_and_economics.csv",
+    "table2_failure_buckets_md": "outputs/reports/t2_4_smoke_v2/table2_failure_buckets.md",
+    "table2_failure_buckets_csv": "outputs/reports/t2_4_smoke_v2/table2_failure_buckets.csv",
+    "fig1_pareto_frontiers_png": "outputs/figures/t2_4_smoke_v2/fig1_pareto_frontiers.png",
+    "fig1_pareto_frontiers_pdf": "outputs/figures/t2_4_smoke_v2/fig1_pareto_frontiers.pdf",
+    "fig2_ablation_pass_rates_png": "outputs/figures/t2_4_smoke_v2/fig2_ablation_pass_rates.png",
+    "fig2_ablation_pass_rates_pdf": "outputs/figures/t2_4_smoke_v2/fig2_ablation_pass_rates.pdf",
+    "fig3_failure_buckets_and_cost_png": "outputs/figures/t2_4_smoke_v2/fig3_failure_buckets_and_cost.png",
+    "fig3_failure_buckets_and_cost_pdf": "outputs/figures/t2_4_smoke_v2/fig3_failure_buckets_and_cost.pdf"
+  }
+}

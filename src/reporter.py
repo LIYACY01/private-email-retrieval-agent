@@ -2894,18 +2894,29 @@ def _render_fig3(
             )
 
             plotted_points = 0
+            point_entries: list[tuple[float, float, dict[str, Any]]] = []
             for cell in cells_valid:
                 tokens = cell.get("tokens", {})
                 mean_total = _finite_or_none(tokens.get("mean_total_tokens"))
                 p1 = _finite_or_none(cell.get("pass_at_1"))
                 if mean_total is None or p1 is None:
                     continue
+                point_entries.append((float(mean_total), float(p1), cell))
+            point_entries.sort(key=lambda item: (item[0], item[1]))
+            x_span = (
+                max(p[0] for p in point_entries) - min(p[0] for p in point_entries)
+                if len(point_entries) >= 2
+                else 1.0
+            )
+            placed: list[tuple[float, float, int]] = []
+            for mean_total, p1, cell in point_entries:
+                tokens = cell.get("tokens", {})
                 share = _finite_or_none(tokens.get("reasoning_share_of_total"))
                 if share is None:
                     share = _finite_or_none(tokens.get("reasoning_share_of_completion"))
                 ax_right.scatter(
-                    [float(mean_total)],
-                    [float(p1)],
+                    [mean_total],
+                    [p1],
                     s=70,
                     c="#dc2626",
                     edgecolors="#111827",
@@ -2917,16 +2928,30 @@ def _render_fig3(
                     if share is not None
                     else "reasoning share n/a"
                 )
+                near_count = sum(
+                    1
+                    for px, py, _ in placed
+                    if abs(mean_total - px) <= max(x_span * 0.28, 1.0)
+                    and abs(p1 - py) <= 0.12
+                )
+                dx = -6 if (len(point_entries) > 1 and mean_total >= max(p[0] for p in point_entries) * 0.92 and near_count > 0) else 6
+                ha = "right" if dx < 0 else "left"
+                dy = 8 + 20 * near_count if p1 <= 0.85 else -22 - 20 * near_count
+                placed.append((mean_total, p1, near_count))
                 ax_right.annotate(
                     f"{_short_cell_label(cell)}\n{share_text}",
-                    (float(mean_total), float(p1)),
-                    xytext=(5, 5),
+                    (mean_total, p1),
+                    xytext=(dx, dy),
                     textcoords="offset points",
+                    ha=ha,
+                    va="bottom" if dy >= 0 else "top",
                     fontsize=6,
                     color="#334155",
+                    arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.6) if near_count > 0 else None,
                     zorder=5,
                 )
                 plotted_points += 1
+            ax_right.margins(x=0.14, y=0.18)
             ax_right.set_xlabel("Mean Total Tokens per Valid Run")
             ax_right.set_ylabel("Pass@1 (final_best)")
             ax_right.set_title("Token Economics Pareto (Mean Tokens vs pass@1)")
@@ -3245,3 +3270,7 @@ __all__ = [
     "export_report_bundle",
     "main",
 ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

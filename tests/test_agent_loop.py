@@ -826,7 +826,7 @@ def search_index(index, query_vectors, k):
 
     parser = cli_mod.build_parser()
     args = parser.parse_args(["--scenario", "C", "--mode", "V1-resample×5", "--resume"])
-    assert args.scenario == "C" and args.resume is True and args.max_tokens == 4096
+    assert args.scenario == "C" and args.resume is True and args.max_tokens is None
 
 
 def test_gate2a_revisions_config_error_408_json_format_map_and_path_sanitize(
@@ -906,3 +906,224 @@ def test_gate2a_revisions_config_error_408_json_format_map_and_path_sanitize(
     assert trace_cfg["infra_error"] is None
     assert "401" in trace_cfg["config_error"]
     assert is_completed_run(out_cfg) is False
+
+
+def test_t2_4_fixes_max_tokens_anti_deadlock_metrics_and_lightweight_bridge(
+    tmp_path: Path,
+) -> None:
+    from src.agent_loop import (
+        DEFAULT_MAX_TOKENS_CLOUD,
+        DEFAULT_MAX_TOKENS_OLLAMA,
+        _anti_deadlock_triggered,
+        default_max_tokens_for_provider,
+    )
+
+    assert DEFAULT_MAX_TOKENS_CLOUD == 12288
+    assert DEFAULT_MAX_TOKENS_OLLAMA == 4096
+    assert default_max_tokens_for_provider("cloud") == 12288
+    assert default_max_tokens_for_provider("ollama") == 4096
+    assert default_max_tokens_for_provider("ollama_7b") == 4096
+    assert default_max_tokens_for_provider("ollama_3b") == 4096
+
+    # Anti-deadlock must ignore repeated truncation / empty / unparsed failures
+    for fam in ("truncated", "empty", "unparsed"):
+        hist = [
+            {"strategy_family": fam, "strategy_key": f"{fam}:deadbeef"},
+            {"strategy_family": fam, "strategy_key": f"{fam}:deadbeef"},
+        ]
+        assert _anti_deadlock_triggered(hist) is False
+    # Real repeated algorithm/params still triggers anti-deadlock
+    real_hist = [
+        {"strategy_family": "hnsw", "strategy_key": "hnsw:111111111111"},
+        {"strategy_family": "hnsw", "strategy_key": "hnsw:111111111111"},
+    ]
+    assert _anti_deadlock_triggered(real_hist) is True
+
+    # Trace retains base_wset_mb / base_rss_mb / base_peak_wset_mb / after_load_rss_mb / serving_end_rss_mb
+    bench = _write_synth_bench(tmp_path)
+    out_json = tmp_path / "run_metrics.json"
+    resps = [
+        _mock_resp("   ", finish_reason="length", reasoning_tokens=12288),
+        _mock_resp(f"```python\n{VALID_EXACT_CODE}\n```", finish_reason="stop", reasoning_tokens=10),
+    ]
+
+    def fake_eval(_code: str, _bd: Path, **kw: Any) -> dict[str, Any]:
+        m = _metric_ok(recall=1.0, mem=58.0, build=0.02, qps=1000.0, r_target=0.85, m_limit=70.0, b_limit=math.inf)
+        m["base_wset_mb"] = 49.5
+        m["base_rss_mb"] = 49.5
+        m["base_peak_wset_mb"] = 49.6
+        m["after_load_rss_mb"] = 55.2
+        m["serving_end_rss_mb"] = 58.0
+        return m
+
+    trace = run_agent(
+        "C",
+        mode="V2",
+        codegen_mode="free",
+        provider="cloud",
+        benchmark_dir=bench,
+        profile=_synth_profile(260, 64),
+        out_path=out_json,
+        llm_fn=lambda _msgs, idx: resps[idx - 1],
+        eval_fn=fake_eval,
+    )
+    assert trace["max_tokens"] == 12288
+    assert "internal reasoning brief" in trace["rounds"][0]["bucket_detail"]
+    m2 = trace["rounds"][1]["metrics"]
+    assert m2["base_wset_mb"] == 49.5
+    assert m2["base_rss_mb"] == 49.5
+    assert m2["base_peak_wset_mb"] == 49.6
+    assert m2["after_load_rss_mb"] == 55.2
+    assert m2["serving_end_rss_mb"] == 58.0
+
+    # Lightweight bridge_worker must NOT import pydantic/openai/src.agent_loop
+    import subprocess
+    import sys
+
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, src.bridge_worker; "
+                "bad = [m for m in ('pydantic','openai','src.agent_loop','src.baselines','src.engines') if m in sys.modules]; "
+                "assert not bad, f'heavy imports leaked: {bad}'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+
+
+def test_qwen3_reasoning_extraction_think_strip_block3_cap_and_defaults() -> None:
+    from src.agent_loop import (
+        DEFAULT_LLM_TIMEOUT_CLOUD,
+        DEFAULT_LLM_TIMEOUT_OLLAMA,
+        DEFAULT_MAX_TOKENS_OLLAMA_REASONING,
+        UNPARSED_RECENT_MAX_CHARS,
+        default_llm_timeout_for_provider,
+        default_max_tokens_for_provider,
+        default_sampling_for_model,
+        resolve_llm_config,
+    )
+
+    # 1. Qwen3 sampling, max_tokens, timeout, and provider aliases
+    assert default_sampling_for_model("V2", "qwen3:4b") == (0.6, 0.95)
+    assert default_sampling_for_model("V2", "qwen3:8b") == (0.6, 0.95)
+    assert default_sampling_for_model("V2", "qwen2.5-coder:7b") == (0.0, None)
+    assert default_sampling_for_model("V1_resample5", "qwen2.5-coder:7b") == (0.7, None)
+    assert default_max_tokens_for_provider("ollama", "qwen3:4b") == DEFAULT_MAX_TOKENS_OLLAMA_REASONING
+    assert default_max_tokens_for_provider("ollama_qwen3_8b") == DEFAULT_MAX_TOKENS_OLLAMA_REASONING
+    assert default_llm_timeout_for_provider("ollama_qwen3_4b") == DEFAULT_LLM_TIMEOUT_OLLAMA
+    assert default_llm_timeout_for_provider("cloud") == DEFAULT_LLM_TIMEOUT_CLOUD
+    cfg4 = resolve_llm_config(provider="ollama_qwen3_4b")
+    cfg8 = resolve_llm_config(provider="ollama_qwen3_8b")
+    assert cfg4["model"] == "qwen3:4b" and cfg8["model"] == "qwen3:8b"
+
+    # 2. Ollama message.reasoning (model_extra) + missing completion_tokens_details
+    seen_kwargs: list[dict[str, Any]] = []
+
+    class OllamaCompletions:
+        def __init__(self, responses: list[Any]) -> None:
+            self._responses = responses
+            self._idx = 0
+
+        def create(self, **kwargs: Any) -> Any:
+            seen_kwargs.append(kwargs)
+            out = self._responses[self._idx]
+            self._idx += 1
+            return out
+
+    # Case A: truncated while thinking (content="", reasoning populated in model_extra)
+    msg_trunc = SimpleNamespace(content="", model_extra={"reasoning": "thinking " * 500})
+    resp_trunc = SimpleNamespace(
+        choices=[SimpleNamespace(message=msg_trunc, finish_reason="length")],
+        usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=6144, total_tokens=7144),
+        model="qwen3:4b",
+    )
+    # Case B: normal Ollama Qwen3 reply with separate reasoning field + concise code content
+    msg_ok = SimpleNamespace(
+        content=f"```python\n{VALID_EXACT_CODE}\n```",
+        reasoning="step by step reasoning " * 100,
+    )
+    resp_ok = SimpleNamespace(
+        choices=[SimpleNamespace(message=msg_ok, finish_reason="stop")],
+        usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=1000, total_tokens=2000),
+        model="qwen3:8b",
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(completions=OllamaCompletions([resp_trunc, resp_ok]))
+    )
+    r1 = call_llm_with_retry(
+        [{"role": "user", "content": "hi"}],
+        client=fake_client,
+        model="qwen3:4b",
+        temperature=0.6,
+        top_p=0.95,
+        max_tokens=6144,
+    )
+    assert r1.content == ""
+    assert r1.reasoning_tokens == 6144
+    assert r1.reasoning_tokens_source == "exact_empty_content"
+    assert r1.reasoning_chars > 1000
+    assert seen_kwargs[0]["top_p"] == pytest.approx(0.95)
+
+    r2 = call_llm_with_retry(
+        [{"role": "user", "content": "hi"}],
+        client=fake_client,
+        model="qwen3:8b",
+        temperature=0.6,
+        top_p=0.95,
+        max_tokens=8192,
+    )
+    assert r2.reasoning_tokens_source == "estimated_from_reasoning_field"
+    assert 700 <= r2.reasoning_tokens <= 990
+    assert "step by step reasoning" not in r2.content
+
+    # 3. <think> stripping & LAST-block preference in free and template parsers
+    think_with_draft = (
+        "<think>Draft idea:\n```python\ndef build_index(vectors): return 1\n"
+        "def search_index(index, query_vectors, k): return 1\n```\n"
+        "Wait, that draft is wrong!</think>\n"
+        f"```python\n{VALID_EXACT_CODE}\n```"
+    )
+    extracted, err = parse_free_response(think_with_draft)
+    assert err is None and extracted is not None
+    assert "IndexFlatL2" in extracted and "return 1" not in extracted
+
+    tmpl_with_think = (
+        '<think>Maybe {"algorithm": "exact", "params": {}}</think>\n'
+        '```json\n{"algorithm": "ivf_sq8", "params": {"nlist": 128, "nprobe": 16}, "reasoning": "ok"}\n```'
+    )
+    dec, err_t = parse_template_response(tmpl_with_think, dim=384, n_docs=30000)
+    assert err_t is None and dec is not None and dec.algorithm == "ivf_sq8"
+
+    # 4. Block 3 truncates huge unparsed prose and emits FORMAT_GUARD
+    constraints = {"n_docs": 30000, "dim": 384, "k": 10, "r_target": 0.85, "m_limit": 70.0, "b_limit": math.inf}
+    giant_essay = "LONG_TUTORIAL_PROSE_" + ("A" * 4000) + "_TAIL_MARKER"
+    msgs = build_round_messages(
+        "V2",
+        "free",
+        constraints,
+        profile=_synth_profile(30000, 384),
+        history=[
+            {
+                "round": 1,
+                "strategy_family": "unparsed",
+                "strategy_key": "unparsed:abc",
+                "bucket": "SYNTAX_OR_API_ERROR",
+                "rendered_code": None,
+                "response_content": giant_essay,
+                "feedback_sent_to_next_round": "Status: PARSE_ERROR.",
+            }
+        ],
+        round_idx=2,
+    )
+    user_text = msgs[1]["content"]
+    assert "_TAIL_MARKER" not in user_text
+    assert "[unparsed output truncated]" in user_text
+    assert "FORMAT_GUARD:" in user_text
+    assert len(user_text) < 4800
+    assert UNPARSED_RECENT_MAX_CHARS == 400

@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 1 已通关（v1-engines 已锁死）→ 待启动 Phase 2` ｜ **最新 Git Tag**：`v1-engines` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 2 已通关（v2-agent 已锁死）→ 待启动 Phase 3` ｜ **最新 Git Tag**：`v2-agent` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -80,21 +80,24 @@
   - 验收与实测（GPU 实验机 `kaggle` 环境，`pytest tests -v`）：**`90 passed in 60.23s`**（含原有 59 项 + 新增 31 项）；冒烟导出至 `.local_data/smoke_report_baseline/`（`has_llm_runs=False, warnings=[]`，3 图 PNG+PDF 与 3 表 MD+CSV 及 `summary.json` 全部非空）与 `.local_data/smoke_single_query/`（基于真实 `enron_3k`，Top-K 表 sender 脱敏为 `p***@enron.com`、无正文泄露，时间线 `3000` 封全有日期、`0` 跳过，PCA `PC1=6.27% / PC2=4.02%`）。
   - **Gate 2b 独立盲审（`dsh` DeepSeek Pro）**：初审 `PASS WITH REVISIONS`（`BLOCKER: 0 | MAJOR: 1 | MINOR: 6`）。已全部修补并复测通过（90 passed）：修复单图返回路径契约差异（仓库外 `tmp_path` 返回可打开 POSIX 路径，bundle/`summary.json` 保持相对路径）；`R1`（MAJOR）按 `(scenario, model, mode, codegen, seed)` 确定性去重保留最新记录并记入 `duplicate_seed_runs` / `duplicate_seed_warnings`；`R2` `_seed_match_key` 统一 `42`/`42.0`/`"42"`；`R3` `is_excluded_run` 改用 `EXCLUDED_TERMINAL_STATUSES`；`R4` macro 汇总显式标注 `unweighted_scenario_mean` 并补 `pooled_pass_at_1`；`R5` `_csv_cell` 对非数字公式前缀做 `'` 中和；`R6` token 缺失与 `0` 解耦（`tokens_missing_runs`、`n_valid==0` 时 `mean_*` 为 `None`）。
   - 脱敏扫描：新增文件 `src/reporter.py` 与 `tests/test_reporter.py` 敏感词 **`0 hits`**（仅保留既有 `src/agent_loop.py:642-643` 正则字符类 `\s:\"` 2 处误报）。
-- [ ] **T2.4 Gate 2 独立审查 + 3 场景单条 V2 验收** — 独立审计 `src/evaluator.py` 与 `src/agent_loop.py` 沙箱逻辑；场景 A/B/C 各跑通 1 条 V2 链路并产出可读报告；打 Tag **`v2-agent`**。
+- [x] **T2.4 Gate 2 独立审查 + 3 场景单条 V2 验收（已收口并打 Tag `v2-agent`）**
+  - 代码与安全加固：独立重构 `src/bridge_worker.py` + `src/sandbox_ast.py`（Stage B 噪声底从 `63.4 MB` 压回 `48.2 MB` 彻底对齐 `evaluator.py`）；完成全链路 × `dsh` DeepSeek Pro 隔离盲审（`judge-t2_4-pipeline-deepseek-pro.md`）并修复全部暴露的 P0/P1 缺陷（Ollama `OLLAMA_CONTEXT_LENGTH=12288` + FlashAttention + `q8_0` KV 实测 `qwen3:4b` `3.64 GB` / `qwen3:8b` `5.75 GB` 100% GPU、`temperature=0.6`/`top_p=0.95`、`max_tokens=8192`、`llm_timeout_s=300s`、`message.reasoning` 提取 + `<think>` 剥离 + `reasoning_tokens_source`、Block 3 未解析散文截断 ≤400 字符 + `FORMAT_GUARD`）；全量单测 **`95 passed in 73.65s`**。
+  - 3 场景与多模型实测验收（`outputs/runs/t2_4_smoke_v2/` & `t2_4_smoke_v3/`，已清理旧版 `t2_4_smoke/`）：场景 A/B 云端 `free` 均 `SUCCESS`（1 轮 `14,176.74` / 2 轮 `16,597.30`）；场景 C `template` 下 **`qwen3:4b` 3 轮 `SUCCESS`**（`R=0.9425`, `67.76 MB`, `FQPS=988.61`）与 **`deepseek-flash` 4 轮 `SUCCESS`**（`R=0.9305`, `66.91 MB`, `FQPS=943.14`）；`qwen3:8b` `free`/`template` 均 5/5 轮零语法错并自主发现 `ivf_sq8`；保留 `qwen2.5-coder:3b/7b` 预实验非推理对照并沉淀至 `report/WRITING_NOTES.md`。
+  - 里程碑锁定：`SPEC.md` 升至 `v1.0.3`（锁定方案 X 全推理三档双模式主矩阵），全仓脱敏扫描 `0 HITS`，提交并打 Tag **`v2-agent`**。
 
 ---
 
 ## Phase 3：受控全矩阵实验与数据冻结（Day 8–10：01/03–01/05）
 
-- [ ] **T3.1 单轮试跑核对 Token 成本与日志格式**（`scripts/run_experiments.py --pilot`）
-- [ ] **T3.2 运行完整受控矩阵（3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档模型 `3b / 7b / 云端强模型` × 3 次重复）**
-  - **2027-01-04 硬止损检查点**：检查 V2 稳定性与失败桶分布，决定是否启用一级降级（`template` 对照）或切任务 1.1；本地 `7b` 与 `3b` 串行运行。
+- [ ] **T3.1 编写矩阵调度器并单轮试跑核对 Token 成本与日志格式**（`scripts/run_experiments.py --pilot`，内置 Ollama `OLLAMA_CONTEXT_LENGTH=12288` + FA + `q8_0` KV 托管、串行显存卸载与 `--resume` 断点续跑）
+- [ ] **T3.2 运行完整受控矩阵（方案 X：3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档全推理模型 `qwen3:4b / qwen3:8b / deepseek-flash` × `free & template` 双模式 × 3 次重复；保留 `qwen2.5-coder:3b/7b` 预实验对照）**
+  - **2027-01-04 硬止损检查点**：检查全矩阵进度与失败桶分布（预计本地双模型挂机 ~7h、云端 ~1.5h），`qwen3:4b` 与 `qwen3:8b` 严格串行卸载运行。
 - [ ] **T3.3 导出全部 300 DPI 核心 3 图 2 表并冻结数据** — 挑出场景 C「专家 vs Agent 轨迹对照」样本；打 Tag **`v3-exp-frozen`**。
 
 ---
 
 ## Phase 4：报告撰写、文数审计与打包提交（Day 11–16：01/06–01/12）
 
-- [ ] **T4.1 撰写 6–8 页中文期末报告**（`report/`，XeLaTeX PDF 或 Word）
+- [ ] **T4.1 撰写 6–8 页中文期末报告**（`report/`，XeLaTeX PDF 或 Word）— **开写前必先读取 [report/WRITING_NOTES.md](report/WRITING_NOTES.md)**（沉淀的 Qwen2.5 非推理对照、4 项本地推理系统工程避坑与 Phase 1/2 反直觉实证均已锚定原始 JSON）。
 - [ ] **T4.2 Gate 3 独立文数一致性审计** — 逐条对照报告正文数字与 `outputs/` 原始 JSON，清零偏差。
 - [ ] **T4.3 整理一键复现入口与 `README.md` 并打包提交** — 确认无 `.env` / `.local_data/` 残留，2027-01-12 前提交完成。

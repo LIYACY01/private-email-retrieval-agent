@@ -1,6 +1,6 @@
-# SPEC.md (v1.0.2) — 私有邮件检索系统 Agent（任务 4.1）
+# SPEC.md (v1.0.3) — 私有邮件检索系统 Agent（任务 4.1）
 
-> **状态**：`v1.0.2（Phase 1 实测校准定稿 + 双模型文献交叉审计合入 + 三档模型对比矩阵 + 关卡 2 锁死 1D 上下文管理与 2B 异常分层/断点续跑）`。
+> **状态**：`v1.0.3（Phase 2 实测校准定稿：锁定方案 X 全推理三档主矩阵 qwen3:4b / qwen3:8b / deepseek-flash × free & template 双模式一等对照；保留 qwen2.5-coder:3b/7b 预实验非推理对照；合入 Ollama ctx=12288、Qwen3 非贪心采样、reasoning 提取与 Block 3 防膨胀修复）`。
 > **对应课程要求**：《机器学习理论》期末报告任务 4.1（截止 **2027-01-12**；核心算法设计或分析 ≥ 5 页；提交 Word/PDF + 完整可复现代码）。
 
 ---
@@ -89,7 +89,7 @@ Profile（数据体检）→ Route/Propose（算法与超参决策）→ CodeGen
   1. **Stage A（离线建库子进程 `build_worker`）**：加载 `vectors.npy` → `build()` → `save(tmp_index)` → 记录 `build_time_s`、`build_peak_wset_mb`、`index_disk_mb` → 退出释放全部 C++ 堆内存。
   2. **Stage B（在线服务子进程 `serve_worker`）**：干净 Python 进程，**结构性禁止传入 `vectors_path` 且禁止传入 `gt_path`**（彻底隔离真值，符合 ABC Outcome Validity / $\tau$-bench 分离 Grader 原则）；固定 `faiss.omp_set_num_threads(8)` 抑制多核调度方差；用无关随机单位向量预热 1 轮；`rep=0` 按原始顺序跑出 `pred_indices.npy` 落盘，后续 `reps` 每轮**随机打乱 Query 行序并拷贝新数组**（防止字典/内存缓存作弊）；汇报 `effective_qps`、`serving_peak_wset_mb`（**主门控指标**）、`serving_wset_delta_mb`、`index_disk_mb`。
   3. **父进程独立打分（Grader）**：读取 `pred_indices.npy`，先校验严格合法性（形状 `(Q, k)`、所有 ID `∈ [0, N)` 拒收 `-1` 占位、单行无重复 ID，违规判 `INVALID_OUTPUT` → `SYNTAX_OR_API_ERROR`），再与 `gt_semantic.npy` 算 `recall_at_10` 与 `FeasibleQPS`。
-- **通道 2（专项关键词/元数据评测：30 条 Query × `exact` vs `bm25_hybrid`）**：实测 `enron_3k` `9/30 → 30/30`、`enron_30k` `9/30 → 30/30`（`0` 过滤违规），单独汇报，绝不混入通道 1。
+- **通道 2（专项关键词/元数据评测：30 条 Query × `exact` vs `bm25_hybrid`）**：实测 `enron_3k` `9/30 → 30/30`、`enron_30k` `9/30 → 30/30`（`0` 过滤违规；`sender` 过滤按大小写不敏感子串匹配，日期按 ISO `YYYY-MM-DD` 字典序比较），单独汇报，绝不混入通道 1。
 
 **硬底线门控得分（Feasible QPS，通道 1）**：
 $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{Recall@10} \ge R_{\text{target}} \ \land\ \text{serving\_peak\_wset\_mb} \le M_{\text{limit}} \ \land\ \text{build\_time\_s} \le B_{\text{limit}} \\ 0, & \text{otherwise} \end{cases}$$
@@ -109,16 +109,17 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
      - **防死锁**：连续 2 轮输出相同算法族与参数时注入硬提示强制更改策略。
    - **上下文管理（`1D`：AIDE 式无状态滚动账本，对标 JetBrains *The Complexity Trap*）**：
      - 全量轨迹（每轮完整代码、原始回复、完整 traceback、`reasoning_tokens`）全部外置落盘至 `outputs/runs/`，不回传模型；
-     - 每轮独立重组固定 4 区块上下文（控长在 `~1,500–2,500` tokens，适配本地 3B/7B `num_ctx=8192`）：① 固定系统底板与约束/`DataProfile`；② 前 `1..t-2` 轮压缩为 **1 行 1 轮结构化尝试账本**（`Round | 声明策略 | 失败桶 | Recall | 内存MB | 建库s | QPS`）；③ 仅保留最近 1 轮（`t-1`）完整代码与 ≤600 字符精简报错/差值；④ 当前 `best-so-far` 锚点（若有）及防死锁提示（若触发）；严禁回传 `reasoning_tokens`。
+     - 每轮独立重组固定 4 区块上下文（控长在 `~1,500–2,500` tokens，适配本地 `OLLAMA_CONTEXT_LENGTH=12288` + FlashAttention + `q8_0` KV Cache）：① 固定系统底板与约束/`DataProfile`；② 前 `1..t-2` 轮压缩为 **1 行 1 轮结构化尝试账本**（`Round | 声明策略 | 失败桶 | Recall | 内存MB | 建库s | QPS`）；③ 仅保留最近 1 轮（`t-1`）完整代码（若上轮未解析出代码/JSON，则硬截断至 `<= 400` 字符防散文溢窗）与 ≤600 字符精简报错/差值；④ 当前 `best-so-far` 锚点（若有）、`FORMAT_GUARD`（若上轮格式/截断失败）及防死锁提示（若触发）；严禁回传 `reasoning_tokens` 或思考文本。
    - **异常分层与轻量断点续跑（`2B + 断点续跑`）**：
-     - **瞬态基建异常（`INFRA_ERROR`，不扣 5 轮预算、不计入模型能力分母）**：HTTP 429/5xx、网络超时、Ollama 连接/冷启动超时由 Harness 静默执行指数退避 + 抖动重试（最多 3 次，如 `2s → 5s → 10s`）；3 次全挂则标记 `INFRA_ERROR` 安全中止待补跑；
-     - **模型能力与语义异常（扣 1 轮，归入 `SYNTAX_OR_API_ERROR`）**：空输出/`finish_reason=="length"`（统一配 `max_tokens=4096` 防止 `deepseek-flash` 思考耗尽正文）、代码块/Pydantic JSON 解析失败、AST 违规、子进程崩溃/60s 超时、`INVALID_OUTPUT`，统一格式化为简短结构化反馈（≤600 字符）回传模型自修；
-     - **断点续跑**：每条 run 完成（非 `INFRA_ERROR`）即原子落盘 JSON，批量实验重启自动跳过已成功落盘的格子。
-3. **双模式 CodeGen（`--codegen-mode free | template`）与加固 AST 白名单**：
-   - **`free`（主模式）**：LLM 生成纯内存函数 `build_index(vectors)` 与 `search_index(index, query_vectors, k)`。执行前通过**严格 AST 白名单**：
+     - **瞬态基建异常（`INFRA_ERROR`，不扣 5 轮预算、不计入模型能力分母）**：HTTP 408/429/5xx、网络超时、Ollama 连接/冷启动超时由 Harness 静默执行指数退避 + 抖动重试（最多 3 次，如 `2s → 5s → 10s`；默认超时云端 `180s`、本地 Ollama `300s`）；3 次全挂则标记 `INFRA_ERROR` 安全中止待补跑；永久 4xx / 密钥配置错误标 `CONFIG_ERROR` 不重试且续跑不跳过；
+     - **模型能力与语义异常（扣 1 轮，归入 `SYNTAX_OR_API_ERROR`）**：空输出/`finish_reason=="length"`（云端默认 `max_tokens=12288`、本地 Qwen3 推理默认 `max_tokens=8192`、本地非推理默认 `4096`；**绝不对云端过度思考截断作免费豁免**，如实扣轮）、代码块/Pydantic JSON 解析失败、AST 违规、子进程崩溃/60s 超时、`INVALID_OUTPUT`，统一格式化为简短结构化反馈（≤600 字符）回传模型自修；
+     - **跨 Provider 推理 Token 口径**：优先读取 `usage.completion_tokens_details.reasoning_tokens`（`api`）；对 Ollama `/v1` 未填该字段但返回 `message.reasoning`（或残留 `<think>` 块）的推理模型，剥离思考块不进解析器并记录精确空正文值（`exact_empty_content`）或字符比例估算值（`estimated_from_reasoning_field`），轨迹中单列 `reasoning_tokens_source` 保证文数审计透明；
+     - **断点续跑**：每条 run 完成（非 `INFRA_ERROR`/`CONFIG_ERROR`）即原子落盘 JSON，批量实验重启自动跳过已成功落盘的格子。
+3. **双模式 CodeGen（`--codegen-mode free | template`，方案 X 均列为一等对照）与加固 AST 白名单**：
+   - **`free`（自由写码主模式）**：LLM 生成纯内存函数 `build_index(vectors)` 与 `search_index(index, query_vectors, k)`（通过轻量级 `src/bridge_worker.py` + 纯 stdlib `src/sandbox_ast.py` 执行，Stage B 基线内存 ~48.2 MB 与 `evaluator.py` 完全对齐）。执行前通过**严格 AST 白名单**：
      - 仅允许导入：`numpy`、`faiss`、`math`、`time`、`json`、`typing`、`collections`、`re`；
-     - 严格拒绝系统/网络/文件模块（`os`/`sys`/`subprocess`/`socket`/`urllib`/`requests`/`shutil`/`pathlib`/`ctypes`/`importlib`/`pickle`）、高危内建（`eval`/`exec`/`__import__`/`open`/`compile`/`globals`/`locals`/`getattr`）、**一切文件 I/O 方法属性**（`load`/`save`/`fromfile`/`tofile`/`memmap`/`read_index`/`write_index`/`loadtxt`/`genfromtxt`）以及**一切以 `__` 开头的双下划线属性访问**（防 `__class__.__subclasses__` 逃逸）。
-   - **`template`（一级降级 & 能力下限对照模式）**：LLM 输出经 Pydantic 校验的结构化决策 JSON（`algorithm ∈ {exact, hnsw, ivf_flat, ivf_pq, ivf_sq8}`、`params`、`reasoning`），由确定性模板渲染为同等 Python 脚本走同一验证链。
+     - 严格拒绝系统/网络/文件模块（`os`/`sys`/`subprocess`/`socket`/`urllib`/`requests`/`shutil`/`pathlib`/`ctypes`/`importlib`/`pickle`）、高危内建（`eval`/`exec`/`__import__`/`open`/`compile`/`globals`/`locals`/`getattr`）、**一切文件 I/O 方法属性**（`load`/`save`/`fromfile`/`tofile`/`memmap`/`read_index`/`write_index`/`loadtxt`/`genfromtxt`/`dump`/`format_map`）以及**一切以 `__` 开头的双下划线属性访问**（防 `__class__.__subclasses__` 逃逸）。
+   - **`template`（结构化路由一等对照模式）**：LLM 输出经 Pydantic `StrictInt` 校验的结构化决策 JSON（`algorithm ∈ {exact, hnsw, ivf_flat, ivf_pq, ivf_sq8}`、`params`、`reasoning`），由确定性模板渲染为同等 Python 脚本走同一验证链，用于定量剥离“自由写码语法/API 损耗”与“算法决策推理能力”。
 4. **4 类互斥失败桶（严格优先级）**：
    1. `SYNTAX_OR_API_ERROR`（AST 拒检、语法/运行时异常、超时、返回值含 `-1`/越界/重复/形状错）；
    2. `MEMORY_EXCEEDED`（执行成功但 `serving_peak_wset_mb > M_limit`）；
@@ -150,16 +151,18 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
 
 > 隔离带验证：`70.0 MB` 位于全部 `ivf_sq8` 最大值（`66.11 MB`）与全部非 SQ8 可行配置最小值（`74.32 MB`）正中，两侧均有 **> 7 倍标准差** 隔离带，无 OS 抖动误判风险。
 
-### 5.2 模型梯度、双维度对比与可靠性指标（方案 B 定稿，对标 Anthropic / $\tau$-bench）
-- **三档必做模型梯度（同一套冻结矩阵产出双维度对比，零重复计算）**：
-  1. **本地 3B（极小下限 / Capability Floor）**：Ollama `qwen2.5-coder:3b`（Q4，约 `2.10 GB` 显存）；
-  2. **本地 7B（消费级 8 GB 甜点档）**：Ollama `qwen2.5-coder:7b`（Q4，约 `4.68 GB` 显存）；
-  3. **云端强模型（天花板标杆）**：OpenAI 兼容 API（`.env` 注入）。
-- **两套核心对比视角**：
-  - **对比 1（全离线本地 Scaling）**：`qwen2.5-coder:3b` vs `qwen2.5-coder:7b`——控制同家族与离线隐私前提，量化参数规模对 `free` 写码能力下限（Capability Floor）的影响，验证 `3b + V2` 能否追平或反超 `7b + V0`；
-  - **对比 2（端云跨代对比）**：本地 `7b`（及 `3b`）vs 云端强模型——验证特化检索 Harness（`V2`）能否让消费级本地免费模型追平或反超云端强模型的裸跑基线（`V0`）。
-- **显存执行纪律**：在 8 GB 显存 GPU 上，`qwen2.5-coder:7b` 与 `qwen2.5-coder:3b` 必须**按模型串行执行**（跑完一个卸载后再切换下一个，防止同时驻留触发显存溢出）。
-- **重复次数与一致性汇报**：全矩阵每格运行 **`n_repeats = 3`**；强制并列汇报 **`pass@1`**（首轮通过率）、**`pass@3`**（3 次中至少 1 次成功）、**`pass^3`**（3 次全部 `SUCCESS` 的一致性率）、成功计数 `k/3`（附 Wilson 置信区间，不对 3 样本硬报 mean±std）、`FeasibleQPS`（`final_best` 与 `final_last`）以及 **Token 成本–成功率帕累托表**。
+### 5.2 模型梯度、双维度对比与可靠性指标（方案 X 定稿，对标 Anthropic / $\tau$-bench）
+- **三档全推理主矩阵模型梯度（`free` 与 `template` 双模式一等并列，同一套冻结矩阵产出双维度对比）**：
+  1. **本地 4B 推理（消费级轻量下限）**：Ollama `qwen3:4b`（Q4_K_M，开启 `OLLAMA_CONTEXT_LENGTH=12288` + `OLLAMA_FLASH_ATTENTION=1` + `OLLAMA_KV_CACHE_TYPE=q8_0`，实测 `3.64 GB` VRAM，`100% GPU`；采样遵循 Qwen3 Thinking 官方推荐 `temperature=0.6`, `top_p=0.95`, `top_k=20`，`max_tokens=8192`）；
+  2. **本地 8B 推理（消费级 8 GB 甜点档）**：Ollama `qwen3:8b`（Q4_K_M，同上服务配置，实测 `5.75 GB` VRAM，`100% GPU`；同上采样与 `max_tokens=8192`）；
+  3. **云端强推理（天花板标杆）**：OpenAI 兼容 API `deepseek-flash`（`.env` 注入，`max_tokens=12288`）。
+- **保留预实验非推理对照（Pilot Non-Reasoning Diagnostic，不占主矩阵）**：完整保留 `qwen2.5-coder:3b` 与 `qwen2.5-coder:7b` 在场景 C 的实测轨迹（`outputs/runs/t2_4_smoke_v2/` & `t2_4_smoke_v3/`），在论文中作为本地选型演进动机与“无独立测试时思考通道（Test-Time Compute）的小模型容易陷入同族局部调参”的实证旁证（并诚实披露输出格式禁令与代际混杂边界，详见 `report/WRITING_NOTES.md`）。
+- **三套核心对比视角**：
+  - **对比 1（全离线本地推理 Scaling）**：`qwen3:4b` vs `qwen3:8b`——控制同代全推理家族与离线隐私前提，量化参数规模与测试时思考预算对 `free`/`template` 成功率与 QPS 的影响；
+  - **对比 2（端云跨代推理对比）**：本地 `qwen3:4b`/`8b` vs 云端 `deepseek-flash`——三档统一为推理模型消除“推理 vs 非推理”混杂，验证消费级 8 GB 免费本地模型 + 特化 Harness（`V2`）能否追平或反超云端基线；
+  - **对比 3（架构解耦：`free` 自由写码 vs `template` 结构化路由）**：量化剥离样板代码/FAISS API 语法损耗后对严苛约束场景的净提升。
+- **显存执行纪律**：在 8 GB 显存 GPU 上，`qwen3:4b` 与 `qwen3:8b` 必须**按模型串行执行**（跑完一个调用 `keep_alive: 0` 卸载后再切换下一个，防止同时驻留触发显存溢出或掉进 CPU）。
+- **重复次数与一致性汇报**：全矩阵每格运行 **`n_repeats = 3`**；强制并列汇报 **`pass@1`**（首轮通过率）、**`pass@3`**（3 次中至少 1 次成功）、**`pass^3`**（3 次全部 `SUCCESS` 的一致性率）、成功计数 `k/3`（附 Wilson 置信区间，不对 3 样本硬报 mean±std）、`FeasibleQPS`（`final_best` 与 `final_last` 中位数与极值范围）以及 **Token 成本–成功率帕累托表**（显式注明 `reasoning_tokens_source`）。
 
 ---
 
@@ -168,12 +171,12 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
 - [x] **AC-1（基准冻结与可溯源）**：`enron_3k` / `enron_30k`、`data_manifest.json`（含 CMU 原始 SHA256 与 GT Top-1 锚定分布）已冻结。
 - [x] **AC-2（6 引擎单测与帕累托校准）**：`pytest tests/` 全绿；`pareto_3k.json` (45 点) / `pareto_30k.json` (61 点) 与 5× Stage B 稳定性实测已完成，`SPEC.md` v1.0 阈值与 `Oracle > 0` 已锁定。
 - [x] **AC-3（BM25 专项通道有效）**：通道 2 实测 `bm25_hybrid` 在 3k/30k 均达 **`30/30`（100%，0 过滤违规）**，大幅超越纯向量 `exact`（`9/30`）。
-- [ ] **AC-4（AST 白名单 + P0-4 防作弊隔离）**：`evaluator.py` 父进程 GT 隔离、Query 重排防缓存、`-1`/重复校验与 `omp_threads` 固定已通过单测；Phase 2 `agent_loop.py` 严格 AST 白名单（含禁 I/O 与 `__` 双下划线）通过单测。
-- [ ] **AC-5（Agent 闭环 + 非 LLM 基线跑通）**：`V_const` / `V_rand5` / `V_rule` 与 `scripts/run_agent.py`（场景 A/B/C 各 ≥ 1 条完整 V2 轨迹）全部跑通并一键生成可读图文报告。
+- [x] **AC-4（AST 白名单 + P0-4 防作弊隔离）**：`evaluator.py`、`bridge_worker.py`、`sandbox_ast.py`、`agent_loop.py` 父进程 GT 隔离、Query 重排防缓存、`-1`/重复校验、`omp_threads` 固定与严格 AST 白名单（含禁 I/O 与 `__` 双下划线）已全部通过 95 项单测与 Gate 2 盲审。
+- [x] **AC-5（Agent 闭环 + 非 LLM 基线跑通）**：`V_const` / `V_rand5` / `V_rule` 与 `scripts/run_agent.py`（场景 A/B/C 多模型 `free`/`template` V2 轨迹）及 `src/reporter.py` 报告导出全部跑通，打 Tag `v2-agent`。
 - [ ] **AC-6（受控矩阵冻结）**：完成全矩阵（含 `V1-resample×5` 等预算对照）并冻结 `outputs/runs/` 与 300 DPI 核心 3 图 2 表（并列汇报 `pass@1`/`pass@3`/`pass^3`、`final_best`/`final_last` 与负结果）。
 - [ ] **AC-7（文数一致审计）**：Gate 3 独立审查逐项核对期末报告正文数字与 `outputs/` 原始 JSON，零幻觉、零文数不符。
 
 ### 止损与降级触发线
-1. **一级降级**：若本地 7B（或 3B）在 `free` 模式下语法/API 报错率 > 50%，保留该负结果作为 Capability Floor 论据，并同步启用 `--codegen-mode template` 跑完结构化路由对照组。
-2. **二级降级**：若时间紧张，砍掉其中一档模型（优先保留全离线本地双模型 `3b` vs `7b` 或“本地 `7b` + 云端强模型”二选一）跑全 3 场景 × `V_rule/V0/V1/V1-resample×5/V2`。
+1. **一级降级**：方案 X 已将 `--codegen-mode template` 升格为一等对照；若某本地模型在 `free` 模式下语法/API 报错率 > 50%，保留该负结果作为 Capability Floor 论据，并以 `template` 结果承载核心闭环分析。
+2. **二级降级**：若时间紧张，优先保证三档全推理模型在 `template` 全矩阵 + 场景 C `free` 的完整性（或缩减为本地 `qwen3:4b`/`8b` 二选一 + 云端 `deepseek-flash`）。
 3. **2027-01-04 终极止损**：若届时 Agent 闭环仍不稳定，直接将 Phase 1 产出的 Enron 向量库与 6 引擎完整帕累托基准切为 **任务 1.1（检索算法的深度探讨）** 交卷（**当前已 100% 锁死**）。

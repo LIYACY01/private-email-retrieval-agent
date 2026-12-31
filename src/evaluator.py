@@ -41,6 +41,8 @@ from typing import Any
 import numpy as np
 import psutil
 
+from src.sandbox_ast import strip_sensitive_env
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -135,8 +137,18 @@ def compute_recall_at_k(
     k: int = DEFAULT_K,
 ) -> float:
     """Compute mean Recall@k of predicted doc IDs against Ground Truth IDs."""
-    pred = np.asarray(pred_indices, dtype=np.int64)
-    gt = np.asarray(gt_indices, dtype=np.int64)
+    pred_raw = np.asarray(pred_indices)
+    gt_raw = np.asarray(gt_indices)
+    if not np.issubdtype(pred_raw.dtype, np.integer):
+        raise ValueError(
+            f"pred_indices must have integer dtype, got {pred_raw.dtype}"
+        )
+    if not np.issubdtype(gt_raw.dtype, np.integer):
+        raise ValueError(
+            f"gt_indices must have integer dtype, got {gt_raw.dtype}"
+        )
+    pred = pred_raw.astype(np.int64, copy=False)
+    gt = gt_raw.astype(np.int64, copy=False)
     if pred.ndim != 2 or gt.ndim != 2:
         raise ValueError(
             f"pred and gt must be 2D arrays, got {pred.shape} and {gt.shape}"
@@ -358,7 +370,7 @@ def _run_worker_subprocess(
     res_path = work_dir / f"{worker_mode}_result.json"
     _write_json(cfg_path, config)
 
-    env = os.environ.copy()
+    env = strip_sensitive_env(os.environ)
     existing_pp = env.get("PYTHONPATH", "")
     repo_str = str(REPO_ROOT)
     env["PYTHONPATH"] = f"{repo_str}{os.pathsep}{existing_pp}" if existing_pp else repo_str
@@ -423,7 +435,18 @@ def _run_worker_subprocess(
             "stderr_tail": (proc.stderr or "")[-STDERR_TAIL_CHARS:],
         }
 
-    payload = _read_json(res_path)
+    try:
+        payload = _read_json(res_path)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "ERROR",
+            "stage": worker_mode,
+            "returncode": int(proc.returncode),
+            "wall_time_s": wall_s,
+            "error": f"{worker_mode} wrote unreadable result JSON: {type(exc).__name__}",
+            "stderr_tail": (proc.stderr or "")[-STDERR_TAIL_CHARS:],
+        }
     payload.setdefault("wall_time_s", wall_s)
     return payload
 
@@ -492,7 +515,9 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
     engine = create_engine(engine_name)
     # Noise floor right after importing numpy + faiss + engine, BEFORE load()
     base_mem = get_process_memory_mb()
-    base_wset_mb = base_mem["rss_mb"]
+    base_rss_mb = base_mem["rss_mb"]
+    base_peak_wset_mb = base_mem["peak_wset_mb"]
+    base_wset_mb = base_rss_mb
 
     t_load0 = time.perf_counter()
     engine.load(index_dir)
@@ -548,8 +573,8 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
     end_mem = get_process_memory_mb()
     serving_peak_wset_mb = end_mem["peak_wset_mb"]
     serving_end_rss_mb = end_mem["rss_mb"]
-    serving_wset_delta_mb = round(serving_end_rss_mb - base_wset_mb, 3)
-    serving_peak_delta_mb = round(serving_peak_wset_mb - base_wset_mb, 3)
+    serving_wset_delta_mb = round(serving_end_rss_mb - base_rss_mb, 3)
+    serving_peak_delta_mb = round(serving_peak_wset_mb - base_peak_wset_mb, 3)
 
     if pred_indices_path_raw:
         pred_path = Path(pred_indices_path_raw)
@@ -563,8 +588,8 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
         "status": "OK",
         "stage": "serve",
         "engine": engine_name,
-        "loaded_raw_vectors": False,
-        "loaded_gt": False,
+        "loaded_raw_vectors": "vectors_path" in config,
+        "loaded_gt": "gt_path" in config,
         "omp_threads": int(omp_threads) if omp_threads is not None else None,
         "n_queries": n_queries,
         "k": k,
@@ -573,6 +598,8 @@ def _worker_serve(config: dict[str, Any]) -> dict[str, Any]:
         "avg_search_s": round(avg_search_s, 6),
         "effective_qps": round(effective_qps, 2),
         "base_wset_mb": base_wset_mb,
+        "base_rss_mb": base_rss_mb,
+        "base_peak_wset_mb": base_peak_wset_mb,
         "after_load_rss_mb": after_load_mem["rss_mb"],
         "serving_end_rss_mb": serving_end_rss_mb,
         "serving_peak_wset_mb": serving_peak_wset_mb,
@@ -891,6 +918,8 @@ def evaluate_ann_engine(
             "loaded_gt": serve_res.get("loaded_gt", False),
             "omp_threads": serve_res.get("omp_threads"),
             "base_wset_mb": serve_res["base_wset_mb"],
+            "base_rss_mb": serve_res.get("base_rss_mb"),
+            "base_peak_wset_mb": serve_res.get("base_peak_wset_mb"),
             "after_load_rss_mb": serve_res["after_load_rss_mb"],
             "serving_end_rss_mb": serve_res["serving_end_rss_mb"],
             "serving_peak_wset_mb": serve_res["serving_peak_wset_mb"],

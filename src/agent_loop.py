@@ -18,9 +18,7 @@ This module implements:
 
 from __future__ import annotations
 
-import argparse
 import ast
-import builtins
 import hashlib
 import json
 import math
@@ -32,7 +30,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,7 +53,13 @@ from src.baselines import (  # noqa: E402
     rank_attempt_key,
     resolve_oracle_qps,
 )
-from src.engines.base import read_faiss_index, write_faiss_index  # noqa: E402
+from src.bridge_worker import (  # noqa: E402
+    _bridge_main,
+    _bridge_worker_build,
+    _bridge_worker_serve,
+    _exec_generated,
+    _extract_indices_from_ret,
+)
 from src.evaluator import (  # noqa: E402
     DEFAULT_FAISS_OMP_THREADS,
     DEFAULT_FAST_REPS,
@@ -66,368 +69,23 @@ from src.evaluator import (  # noqa: E402
     DEFAULT_TIMEOUT_S,
     STDERR_TAIL_CHARS,
     compute_recall_at_k,
-    dir_size_mb,
     evaluate_feasibility_reasons,
-    get_process_memory_mb,
     validate_pred_indices,
 )
+from src.sandbox_ast import (  # noqa: E402
+    ALLOWED_IMPORTS,
+    FORBIDDEN_ATTRS,
+    FORBIDDEN_MODULES,
+    FORBIDDEN_NAMES,
+    _make_safe_builtins,
+    _make_safe_import,
+    strip_sensitive_env,
+    validate_code_ast,
+)
 
 # ---------------------------------------------------------------------------
-# A. Hardened AST whitelist
+# A. Hardened AST whitelist (re-exported from dependency-free src.sandbox_ast)
 # ---------------------------------------------------------------------------
-
-ALLOWED_IMPORTS = frozenset(
-    {"numpy", "faiss", "math", "time", "json", "typing", "collections", "re"}
-)
-FORBIDDEN_MODULES = frozenset(
-    {
-        "os",
-        "sys",
-        "subprocess",
-        "socket",
-        "urllib",
-        "requests",
-        "shutil",
-        "pathlib",
-        "ctypes",
-        "importlib",
-        "pickle",
-        "io",
-        "builtins",
-        "inspect",
-        "gc",
-        "threading",
-        "multiprocessing",
-        "signal",
-        "tempfile",
-        "glob",
-        "http",
-        "ftplib",
-        "ssl",
-        "codecs",
-        "runpy",
-        "marshal",
-        "shelve",
-        "sqlite3",
-        "posix",
-        "nt",
-    }
-)
-FORBIDDEN_NAMES = frozenset(
-    {
-        "eval",
-        "exec",
-        "__import__",
-        "open",
-        "compile",
-        "globals",
-        "locals",
-        "vars",
-        "dir",
-        "getattr",
-        "setattr",
-        "delattr",
-        "hasattr",
-        "input",
-        "breakpoint",
-        "help",
-        "memoryview",
-        "object",
-        "super",
-        "classmethod",
-        "staticmethod",
-        "property",
-    }
-)
-FORBIDDEN_ATTRS = frozenset(
-    {
-        "load",
-        "save",
-        "savez",
-        "savez_compressed",
-        "fromfile",
-        "tofile",
-        "memmap",
-        "read_index",
-        "write_index",
-        "read_index_binary",
-        "write_index_binary",
-        "read_VectorTransform",
-        "write_VectorTransform",
-        "read_ProductQuantizer",
-        "write_ProductQuantizer",
-        "loadtxt",
-        "genfromtxt",
-        "savetxt",
-        "fromregex",
-        "frombuffer",
-        "tobytes",
-        "dump",
-        "format_map",
-        "system",
-        "popen",
-        "fdopen",
-        "open",
-        "eval",
-        "exec",
-        "unlink",
-        "remove",
-        "rmdir",
-        "mkdir",
-        "makedirs",
-        "rename",
-        "replace",
-        "chmod",
-        "chown",
-        "read_text",
-        "write_text",
-        "read_bytes",
-        "write_bytes",
-        "ctypeslib",
-        "f2py",
-        "distutils",
-        "gi_frame",
-        "gi_code",
-        "cr_frame",
-        "cr_code",
-        "ag_frame",
-        "ag_code",
-        "f_globals",
-        "f_locals",
-        "f_builtins",
-        "f_back",
-        "f_code",
-        "tb_frame",
-        "tb_next",
-        "func_globals",
-        "func_code",
-    }
-)
-
-_REAL_IMPORT = builtins.__import__
-_BANNED_RUNTIME_BUILTINS = (
-    "open",
-    "eval",
-    "exec",
-    "compile",
-    "globals",
-    "locals",
-    "vars",
-    "getattr",
-    "setattr",
-    "delattr",
-    "hasattr",
-    "input",
-    "breakpoint",
-    "dir",
-    "memoryview",
-)
-_SAFE_BUILTIN_NAMES = (
-    "abs",
-    "all",
-    "any",
-    "ascii",
-    "bin",
-    "bool",
-    "bytearray",
-    "bytes",
-    "callable",
-    "chr",
-    "complex",
-    "dict",
-    "divmod",
-    "enumerate",
-    "filter",
-    "float",
-    "format",
-    "frozenset",
-    "hex",
-    "id",
-    "int",
-    "isinstance",
-    "issubclass",
-    "iter",
-    "len",
-    "list",
-    "map",
-    "max",
-    "min",
-    "next",
-    "oct",
-    "ord",
-    "pow",
-    "print",
-    "range",
-    "repr",
-    "reversed",
-    "round",
-    "set",
-    "slice",
-    "sorted",
-    "str",
-    "sum",
-    "tuple",
-    "type",
-    "zip",
-    "Exception",
-    "ValueError",
-    "TypeError",
-    "RuntimeError",
-    "KeyError",
-    "IndexError",
-    "AttributeError",
-    "ArithmeticError",
-    "ZeroDivisionError",
-    "OverflowError",
-    "StopIteration",
-    "NotImplementedError",
-    "AssertionError",
-    "FloatingPointError",
-    "LookupError",
-)
-
-
-def _positional_capacity(args: ast.arguments) -> int:
-    n = len(getattr(args, "posonlyargs", []) or []) + len(args.args or [])
-    if args.vararg is not None:
-        return n + 10_000
-    return n
-
-
-def validate_code_ast(
-    code: str, *, require_entrypoints: bool = True
-) -> tuple[bool, list[str]]:
-    """Validate generated code against the hardened AST whitelist."""
-    if not isinstance(code, str):
-        return False, ["Code must be a string"]
-    try:
-        tree = ast.parse(code)
-    except SyntaxError as exc:
-        return (
-            False,
-            [f"SyntaxError: {exc.msg} (line {exc.lineno})"],
-        )
-
-    errors: list[str] = []
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                name = alias.name
-                root = name.split(".")[0]
-                if root not in ALLOWED_IMPORTS or root in FORBIDDEN_MODULES:
-                    errors.append(f"Forbidden import: {name}")
-                    continue
-                for seg in name.split("."):
-                    if seg.startswith("__") or seg in FORBIDDEN_ATTRS:
-                        errors.append(f"Forbidden import segment: {name}")
-                        break
-        elif isinstance(node, ast.ImportFrom):
-            if node.level and node.level > 0:
-                errors.append("Relative imports are forbidden")
-                continue
-            if not node.module:
-                errors.append("ImportFrom is missing a module")
-                continue
-            root = node.module.split(".")[0]
-            if root not in ALLOWED_IMPORTS or root in FORBIDDEN_MODULES:
-                errors.append(f"Forbidden import: {node.module}")
-                continue
-            for alias in node.names:
-                nm = alias.name
-                if nm == "*":
-                    errors.append(f"Star import is forbidden: {node.module}.*")
-                elif nm.startswith("__") or nm in FORBIDDEN_ATTRS:
-                    errors.append(f"Forbidden imported attribute: {node.module}.{nm}")
-        elif isinstance(node, ast.Attribute):
-            attr = node.attr
-            if attr.startswith("__") or attr in FORBIDDEN_ATTRS:
-                errors.append(f"Forbidden attribute access: {attr}")
-        elif isinstance(node, ast.Name):
-            nm = node.id
-            if nm.startswith("__") or nm in FORBIDDEN_NAMES:
-                errors.append(f"Forbidden name: {nm}")
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name.startswith("__"):
-                errors.append(f"Forbidden definition name: {node.name}")
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if (
-                isinstance(func, ast.Name)
-                and func.id == "type"
-                and (len(node.args) != 1 or len(node.keywords) > 0)
-            ):
-                errors.append("Dynamic class creation via 3-arg type() is forbidden")
-
-    if require_entrypoints:
-        found_build = False
-        found_search = False
-        for stmt in tree.body:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if stmt.name == "build_index":
-                    if _positional_capacity(stmt.args) >= 1:
-                        found_build = True
-                    else:
-                        errors.append(
-                            "build_index must accept at least 1 positional argument"
-                        )
-                elif stmt.name == "search_index":
-                    if _positional_capacity(stmt.args) >= 3:
-                        found_search = True
-                    else:
-                        errors.append(
-                            "search_index must accept at least 3 positional arguments"
-                        )
-        if not found_build:
-            errors.append("Missing top-level function build_index(vectors)")
-        if not found_search:
-            errors.append(
-                "Missing top-level function search_index(index, query_vectors, k)"
-            )
-
-    return (len(errors) == 0, errors)
-
-
-def _make_safe_import():
-    def _safe_import(
-        name: str,
-        globals_: dict[str, Any] | None = None,
-        locals_: dict[str, Any] | None = None,
-        fromlist: tuple[str, ...] | list[str] = (),
-        level: int = 0,
-    ):
-        if level and level > 0:
-            raise ImportError("Relative imports are forbidden")
-        if not name:
-            raise ImportError("Empty module name")
-        root = name.split(".")[0]
-        if root not in ALLOWED_IMPORTS or root in FORBIDDEN_MODULES:
-            raise ImportError(f"Forbidden import: {name}")
-        for seg in name.split("."):
-            if seg.startswith("__") or seg in FORBIDDEN_ATTRS:
-                raise ImportError(f"Forbidden import segment: {name}")
-        if fromlist:
-            for item in fromlist:
-                if item == "*":
-                    raise ImportError("Star imports are forbidden")
-                if item.startswith("__") or item in FORBIDDEN_ATTRS:
-                    raise ImportError(f"Forbidden imported attribute: {item}")
-        return _REAL_IMPORT(name, globals_, locals_, fromlist, level)
-
-    return _safe_import
-
-
-def _make_safe_builtins() -> dict[str, Any]:
-    """Build a restricted ``__builtins__`` mapping for generated code."""
-    safe: dict[str, Any] = {}
-    for nm in _SAFE_BUILTIN_NAMES:
-        if hasattr(builtins, nm):
-            safe[nm] = getattr(builtins, nm)
-    safe["__import__"] = _make_safe_import()
-    safe["__build_class__"] = builtins.__build_class__
-    for banned in _BANNED_RUNTIME_BUILTINS:
-        safe.pop(banned, None)
-    return safe
 
 
 # ---------------------------------------------------------------------------
@@ -628,6 +286,44 @@ FORBIDDEN_RECOMMENDATION_TERMS = (
 )
 
 FEEDBACK_MAX_CHARS = 600
+UNPARSED_RECENT_MAX_CHARS = 400
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_THINK_OPEN_RE = re.compile(r"<think>(.*)$", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_think_tags(text: str) -> tuple[str, str]:
+    """Strip inline ``<think>...</think>`` (or unclosed ``<think>``) blocks.
+
+    Returns ``(clean_content, extracted_think_text)``.
+    """
+    if not isinstance(text, str) or not text:
+        return "", ""
+    thoughts: list[str] = []
+
+    def _collect(match: re.Match[str]) -> str:
+        inner = match.group(0)
+        inner = re.sub(r"^<think>", "", inner, flags=re.IGNORECASE)
+        inner = re.sub(r"</think>$", "", inner, flags=re.IGNORECASE)
+        if inner.strip():
+            thoughts.append(inner.strip())
+        return ""
+
+    cleaned = _THINK_BLOCK_RE.sub(_collect, text)
+    open_match = _THINK_OPEN_RE.search(cleaned)
+    if open_match is not None:
+        tail = open_match.group(1).strip()
+        if tail:
+            thoughts.append(tail)
+        cleaned = cleaned[: open_match.start()]
+    return cleaned.strip(), "\n".join(thoughts)
+
+
+def _truncate_unparsed_excerpt(text: str, max_chars: int = UNPARSED_RECENT_MAX_CHARS) -> str:
+    """Keep unparsed response excerpts bounded so Block 3 never bloats context."""
+    cleaned = sanitize_trace_text(str(text or "")).strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[:max_chars].rstrip() + "\n... [unparsed output truncated]"
 
 
 def _has_forbidden_recommendation_term(text: str) -> bool:
@@ -774,17 +470,22 @@ def format_metric_only_feedback(
     return text
 
 
+_NON_STRATEGY_FAMILIES = frozenset({"truncated", "empty", "unparsed"})
+
+
 def _anti_deadlock_triggered(history: list[dict[str, Any]] | None) -> bool:
     if not history or len(history) < 2:
         return False
     last = history[-1] if isinstance(history[-1], dict) else {}
     prev = history[-2] if isinstance(history[-2], dict) else {}
+    fam_last = last.get("strategy_family")
+    fam_prev = prev.get("strategy_family")
+    if fam_last in _NON_STRATEGY_FAMILIES or fam_prev in _NON_STRATEGY_FAMILIES:
+        return False
     key_last = last.get("strategy_key")
     key_prev = prev.get("strategy_key")
     if key_last and key_prev and key_last == key_prev:
         return True
-    fam_last = last.get("strategy_family")
-    fam_prev = prev.get("strategy_family")
     if fam_last and fam_last == fam_prev:
         params_last = _extract_params_from_entry(last)
         params_prev = _extract_params_from_entry(prev)
@@ -899,7 +600,7 @@ def build_round_messages(
                 ledger.append(_ledger_row(entry))
             blocks.append("\n".join(ledger))
 
-        # Block 3: most recent round t-1 full output + metric-only feedback
+        # Block 3: most recent round t-1 full output (capped if unparsed) + metric-only feedback
         if len(hist) >= 1:
             last = hist[-1]
             last_round = last.get("round", t - 1)
@@ -907,20 +608,33 @@ def build_round_messages(
                 td = last.get("template_decision")
                 if td is not None:
                     payload = json.dumps(td, sort_keys=True, ensure_ascii=False)
+                    recent = (
+                        f"Most recent attempt (round {last_round}, JSON):\n"
+                        f"```json\n{payload}\n```"
+                    )
                 else:
-                    payload = str(last.get("response_content") or "")
-                recent = (
-                    f"Most recent attempt (round {last_round}, JSON):\n"
-                    f"```json\n{payload}\n```"
-                )
+                    excerpt = _truncate_unparsed_excerpt(
+                        str(last.get("response_content") or "")
+                    )
+                    recent = (
+                        f"Most recent attempt (round {last_round}, unparsed output excerpt):\n"
+                        f"{excerpt or '[empty output]'}"
+                    )
             else:
                 code = last.get("rendered_code")
-                if code is None:
-                    code = last.get("response_content") or ""
-                recent = (
-                    f"Most recent attempt (round {last_round}, code):\n"
-                    f"```python\n{code}\n```"
-                )
+                if code is not None:
+                    recent = (
+                        f"Most recent attempt (round {last_round}, code):\n"
+                        f"```python\n{code}\n```"
+                    )
+                else:
+                    excerpt = _truncate_unparsed_excerpt(
+                        str(last.get("response_content") or "")
+                    )
+                    recent = (
+                        f"Most recent attempt (round {last_round}, unparsed output excerpt):\n"
+                        f"{excerpt or '[empty output]'}"
+                    )
             feedback = last.get("feedback_sent_to_next_round")
             if feedback is None:
                 feedback = format_metric_only_feedback(
@@ -933,7 +647,7 @@ def build_round_messages(
             recent += f"\nFeedback on round {last_round}:\n{feedback}"
             blocks.append(recent)
 
-        # Block 4: best-so-far anchor & anti-deadlock nudge
+        # Block 4: best-so-far anchor, format guard, & anti-deadlock nudge
         block4_parts: list[str] = []
         if isinstance(best_so_far, dict):
             bm = best_so_far.get("metrics")
@@ -952,6 +666,13 @@ def build_round_messages(
                 f"peak_mem_mb={_fmt_optional(mem)}, "
                 f"build_s={_fmt_optional(build_s, 4)}, "
                 f"feasible_qps={_fmt_optional(fqps)}"
+            )
+        if len(hist) >= 1 and hist[-1].get("strategy_family") in _NON_STRATEGY_FAMILIES:
+            block4_parts.append(
+                "FORMAT_GUARD: Your previous response could not be parsed or was "
+                "truncated. Keep internal reasoning brief and output ONLY the "
+                "exact requested Python code block (defining both build_index "
+                "and search_index) or JSON object with no tutorial prose."
             )
         if _anti_deadlock_triggered(hist):
             block4_parts.append(
@@ -1119,14 +840,20 @@ def parse_template_response(
     """Extract and validate a TemplateDecision JSON object from LLM text."""
     if not isinstance(text, str) or not text.strip():
         return None, "Empty response; expected a JSON object"
-    raw = text.strip()
+    clean_text, _think = _strip_think_tags(text)
+    if not clean_text:
+        return None, "Empty response; expected a JSON object"
+    raw = clean_text.strip()
     candidates: list[str] = []
-    for m in re.finditer(r"```json\s*(.*?)```", text, re.DOTALL | re.IGNORECASE):
-        candidates.append(m.group(1).strip())
-    for m in _FENCE_RE.finditer(text):
-        candidates.append(m.group(2).strip())
+    json_blocks = [
+        m.group(1).strip()
+        for m in re.finditer(r"```json\s*(.*?)```", clean_text, re.DOTALL | re.IGNORECASE)
+    ]
+    candidates.extend(reversed(json_blocks))
+    fenced_blocks = [m.group(2).strip() for m in _FENCE_RE.finditer(clean_text)]
+    candidates.extend(reversed(fenced_blocks))
     candidates.append(raw)
-    balanced = _extract_balanced_json(text)
+    balanced = _extract_balanced_json(clean_text)
     if balanced:
         candidates.append(balanced)
 
@@ -1295,227 +1022,29 @@ def parse_free_response(text: str) -> tuple[str | None, str | None]:
     """Extract a ``build_index`` + ``search_index`` script from LLM text."""
     if not isinstance(text, str) or not text.strip():
         return None, "Could not find build_index and search_index definitions"
+    clean_text, _think = _strip_think_tags(text)
+    if not clean_text:
+        return None, "Could not find build_index and search_index definitions"
     blocks: list[tuple[str, str]] = []
-    for m in _FENCE_RE.finditer(text):
+    for m in _FENCE_RE.finditer(clean_text):
         lang = (m.group(1) or "").strip().lower()
         blocks.append((lang, m.group(2)))
-    for lang, body in blocks:
+    # Prefer the LAST valid Python block so earlier draft snippets never win.
+    for lang, body in reversed(blocks):
         if lang in ("python", "py", "python3"):
             if "def build_index" in body and "def search_index" in body:
                 return body.strip(), None
-    for _lang, body in blocks:
+    for _lang, body in reversed(blocks):
         if "def build_index" in body and "def search_index" in body:
             return body.strip(), None
-    if "def build_index" in text and "def search_index" in text:
-        return text.strip(), None
+    if "def build_index" in clean_text and "def search_index" in clean_text:
+        return clean_text.strip(), None
     return None, "Could not find build_index and search_index definitions"
 
 
 # ---------------------------------------------------------------------------
 # F. Two-stage isolated subprocess bridge
 # ---------------------------------------------------------------------------
-
-
-def _extract_indices_from_ret(ret: Any) -> np.ndarray:
-    """Extract integer indices from either a 2D array or (scores, indices)."""
-    candidate: Any = ret
-    if isinstance(ret, (tuple, list)) and len(ret) == 2:
-        try:
-            first_arr = np.asarray(ret[0])
-            second_arr = np.asarray(ret[1])
-            if first_arr.ndim == 2 and second_arr.ndim == 2:
-                candidate = ret[1]
-        except Exception:
-            candidate = ret
-    arr = np.asarray(candidate)
-    if arr.ndim != 2:
-        raise ValueError(
-            f"search output indices must be 2D, got shape {tuple(arr.shape)}"
-        )
-    if not np.issubdtype(arr.dtype, np.integer):
-        raise ValueError(
-            f"search output indices must have integer dtype, got {arr.dtype}"
-        )
-    return arr.astype(np.int64, copy=False)
-
-
-def _exec_generated(code_path: Path) -> dict[str, Any]:
-    code = Path(code_path).read_text(encoding="utf-8")
-    ok, errs = validate_code_ast(code, require_entrypoints=True)
-    if not ok:
-        raise ValueError("AST validation failed: " + "; ".join(errs))
-    ns: dict[str, Any] = {
-        "__builtins__": _make_safe_builtins(),
-        "__name__": "generated_code",
-    }
-    compiled = compile(code, "<generated_code>", "exec")
-    exec(compiled, ns)
-    if not callable(ns.get("build_index")) or not callable(ns.get("search_index")):
-        raise ValueError("Generated code did not define required entrypoints")
-    return ns
-
-
-def _bridge_worker_build(config: dict[str, Any]) -> dict[str, Any]:
-    """Stage A: build generated index in a clean subprocess and serialize."""
-    if "gt_path" in config:
-        raise ValueError("build worker must never receive gt_path")
-    import faiss
-
-    t_wall0 = time.perf_counter()
-    ns = _exec_generated(Path(config["code_path"]))
-    vectors_path = Path(config["vectors_path"])
-    index_path = Path(config["index_path"])
-
-    vectors = np.ascontiguousarray(np.load(vectors_path), dtype=np.float32)
-    n_docs = int(vectors.shape[0])
-    dim = int(vectors.shape[1])
-
-    t0 = time.perf_counter()
-    index = ns["build_index"](vectors.copy())
-    build_time_s = time.perf_counter() - t0
-
-    if not isinstance(index, faiss.Index):
-        raise ValueError(
-            f"build_index must return a faiss.Index, got {type(index).__name__}"
-        )
-    if int(index.ntotal) != n_docs:
-        raise ValueError(
-            f"Index ntotal mismatch: expected {n_docs}, got {int(index.ntotal)}"
-        )
-    if int(index.d) != dim:
-        raise ValueError(
-            f"Index dimension mismatch: expected {dim}, got {int(index.d)}"
-        )
-
-    write_faiss_index(index, index_path)
-    mem = get_process_memory_mb()
-    disk_bytes = int(index_path.stat().st_size) if index_path.is_file() else 0
-    return {
-        "ok": True,
-        "status": "OK",
-        "stage": "build",
-        "build_time_s": round(float(build_time_s), 6),
-        "build_peak_wset_mb": mem["peak_wset_mb"],
-        "build_end_rss_mb": mem["rss_mb"],
-        "index_disk_bytes": disk_bytes,
-        "index_disk_mb": round(float(disk_bytes) / (1024.0 * 1024.0), 4),
-        "n_docs": n_docs,
-        "dim": dim,
-        "wall_time_s": round(time.perf_counter() - t_wall0, 4),
-    }
-
-
-def _bridge_worker_serve(config: dict[str, Any]) -> dict[str, Any]:
-    """Stage B: clean serving subprocess; never receives raw vectors or GT."""
-    if "vectors_path" in config:
-        raise ValueError("serve worker must never receive vectors_path")
-    if "gt_path" in config:
-        raise ValueError("serve worker must never receive gt_path (GT isolation)")
-    import faiss
-
-    omp_threads = int(config.get("omp_threads", DEFAULT_FAISS_OMP_THREADS))
-    if omp_threads > 0:
-        faiss.omp_set_num_threads(omp_threads)
-
-    t_wall0 = time.perf_counter()
-    ns = _exec_generated(Path(config["code_path"]))
-    # Noise floor right after imports and definitions, BEFORE index load.
-    base_wset_mb = get_process_memory_mb()["rss_mb"]
-
-    index_path = Path(config["index_path"])
-    query_vec_path = Path(config["query_vec_path"])
-    pred_indices_path_raw = config.get("pred_indices_path")
-    k = int(config.get("k", DEFAULT_K))
-    min_reps = int(config.get("min_reps", DEFAULT_MIN_REPS))
-    fast_reps = int(config.get("fast_reps", DEFAULT_FAST_REPS))
-    fast_threshold_s = float(config.get("fast_threshold_s", DEFAULT_FAST_THRESHOLD_S))
-
-    t_load0 = time.perf_counter()
-    index = read_faiss_index(index_path)
-    load_time_s = time.perf_counter() - t_load0
-    after_load_rss_mb = get_process_memory_mb()["rss_mb"]
-
-    query_vectors = np.ascontiguousarray(np.load(query_vec_path), dtype=np.float32)
-    n_queries, dim = int(query_vectors.shape[0]), int(query_vectors.shape[1])
-    if n_queries < 1:
-        raise ValueError("query_vectors is empty")
-
-    search_fn = ns["search_index"]
-
-    # Warmup with synthetic random unit vectors unrelated to the queries.
-    rng = np.random.default_rng(20261230)
-    warmup_q = rng.normal(size=(min(16, n_queries), dim)).astype(np.float32)
-    warmup_q /= np.maximum(np.linalg.norm(warmup_q, axis=1, keepdims=True), 1e-12)
-    warmup_q = np.ascontiguousarray(warmup_q, dtype=np.float32)
-    _ = _extract_indices_from_ret(search_fn(index, warmup_q, k))
-
-    elapsed_list: list[float] = []
-    canonical_indices: np.ndarray | None = None
-
-    def _run_one_rep(rep_idx: int) -> float:
-        nonlocal canonical_indices
-        if rep_idx == 0:
-            q_batch = np.ascontiguousarray(query_vectors.copy(), dtype=np.float32)
-            ts0 = time.perf_counter()
-            ret = search_fn(index, q_batch, k)
-            dt = time.perf_counter() - ts0
-            canonical_indices = _extract_indices_from_ret(ret)
-            return dt
-        perm = rng.permutation(n_queries)
-        q_batch = np.ascontiguousarray(query_vectors[perm].copy(), dtype=np.float32)
-        ts0 = time.perf_counter()
-        ret = search_fn(index, q_batch, k)
-        dt = time.perf_counter() - ts0
-        _extract_indices_from_ret(ret)
-        return dt
-
-    for rep_i in range(max(1, min_reps)):
-        elapsed_list.append(_run_one_rep(rep_i))
-
-    if (sum(elapsed_list) / len(elapsed_list)) < fast_threshold_s and fast_reps > len(
-        elapsed_list
-    ):
-        for rep_i in range(len(elapsed_list), fast_reps):
-            elapsed_list.append(_run_one_rep(rep_i))
-
-    assert canonical_indices is not None
-    avg_search_s = sum(elapsed_list) / float(len(elapsed_list))
-    effective_qps = float(n_queries) / max(avg_search_s, 1e-12)
-
-    if pred_indices_path_raw:
-        pred_path = Path(pred_indices_path_raw)
-        pred_path.parent.mkdir(parents=True, exist_ok=True)
-        np.save(pred_path, canonical_indices)
-
-    end_mem = get_process_memory_mb()
-    serving_peak_wset_mb = end_mem["peak_wset_mb"]
-    serving_end_rss_mb = end_mem["rss_mb"]
-    serving_wset_delta_mb = round(serving_end_rss_mb - base_wset_mb, 3)
-    serving_peak_delta_mb = round(serving_peak_wset_mb - base_wset_mb, 3)
-    disk_mb = round(float(index_path.stat().st_size) / (1024.0 * 1024.0), 4)
-
-    return {
-        "ok": True,
-        "status": "OK",
-        "stage": "serve",
-        "loaded_raw_vectors": False,
-        "loaded_gt": False,
-        "omp_threads": omp_threads,
-        "n_queries": n_queries,
-        "k": k,
-        "search_reps": len(elapsed_list),
-        "load_time_s": round(load_time_s, 6),
-        "avg_search_s": round(avg_search_s, 6),
-        "effective_qps": round(effective_qps, 2),
-        "base_wset_mb": base_wset_mb,
-        "after_load_rss_mb": after_load_rss_mb,
-        "serving_end_rss_mb": serving_end_rss_mb,
-        "serving_peak_wset_mb": serving_peak_wset_mb,
-        "serving_wset_delta_mb": serving_wset_delta_mb,
-        "serving_peak_delta_mb": serving_peak_delta_mb,
-        "index_disk_mb": disk_mb,
-        "wall_time_s": round(time.perf_counter() - t_wall0, 4),
-    }
 
 
 def _write_json_file(path: Path, payload: dict[str, Any]) -> None:
@@ -1544,14 +1073,7 @@ def _run_bridge_subprocess(
     res_path = run_dir / f"{worker_mode}_result.json"
     _write_json_file(cfg_path, config)
 
-    env = os.environ.copy()
-    for env_key in list(env):
-        upper_key = env_key.upper()
-        if any(
-            tok in upper_key
-            for tok in ("API_KEY", "SECRET", "ACCESS_TOKEN", "AUTH_TOKEN", "PASSWORD")
-        ):
-            env.pop(env_key, None)
+    env = strip_sensitive_env(os.environ)
     existing_pp = env.get("PYTHONPATH", "")
     repo_str = str(REPO_ROOT)
     env["PYTHONPATH"] = (
@@ -1560,9 +1082,10 @@ def _run_bridge_subprocess(
     env.setdefault("PYTHONIOENCODING", "utf-8")
     env.setdefault("PYTHONUTF8", "1")
 
+    worker_script = REPO_ROOT / "src" / "bridge_worker.py"
     cmd = [
         sys.executable,
-        str(Path(__file__).resolve()),
+        str(worker_script),
         "--bridge-worker",
         worker_mode,
         "--config",
@@ -1797,6 +1320,8 @@ def evaluate_generated_code(
             "loaded_gt": serve_res.get("loaded_gt", False),
             "omp_threads": serve_res.get("omp_threads"),
             "base_wset_mb": serve_res.get("base_wset_mb"),
+            "base_rss_mb": serve_res.get("base_rss_mb"),
+            "base_peak_wset_mb": serve_res.get("base_peak_wset_mb"),
             "after_load_rss_mb": serve_res.get("after_load_rss_mb"),
             "serving_end_rss_mb": serve_res.get("serving_end_rss_mb"),
             "serving_peak_wset_mb": serve_res["serving_peak_wset_mb"],
@@ -1837,34 +1362,6 @@ def evaluate_generated_code(
             shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def _bridge_main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Generated-code bridge worker.")
-    parser.add_argument("--bridge-worker", choices=("build", "serve"), required=True)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--result", type=Path, required=True)
-    args = parser.parse_args(argv)
-    config = _read_json_file(args.config)
-    try:
-        if args.bridge_worker == "build":
-            payload = _bridge_worker_build(config)
-        else:
-            payload = _bridge_worker_serve(config)
-    except Exception as exc:
-        payload = {
-            "ok": False,
-            "status": "ERROR",
-            "stage": args.bridge_worker,
-            "error": sanitize_trace_text(f"{type(exc).__name__}: {exc}"),
-            "stderr_tail": sanitize_trace_text(traceback.format_exc())[
-                -STDERR_TAIL_CHARS:
-            ],
-        }
-        _write_json_file(args.result, payload)
-        return 1
-    _write_json_file(args.result, payload)
-    return 0
-
-
 # ---------------------------------------------------------------------------
 # G. LLM call wrapper (2B exception stratification & reasoning_tokens)
 # ---------------------------------------------------------------------------
@@ -1881,6 +1378,25 @@ class LLMResponse:
     latency_s: float
     infra_retries: int
     raw_model: str | None
+    reasoning_tokens_source: str = "api"
+    reasoning_chars: int = 0
+
+
+def _extract_reasoning_text(message: Any) -> str:
+    """Extract reasoning/thinking text from OpenAI/Ollama message objects."""
+    if message is None:
+        return ""
+    for key in ("reasoning", "reasoning_content", "thinking"):
+        val = _get_field(message, key, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    extra = getattr(message, "model_extra", None)
+    if isinstance(extra, dict):
+        for key in ("reasoning", "reasoning_content", "thinking"):
+            val = extra.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
 
 
 class InfraError(RuntimeError):
@@ -1947,6 +1463,7 @@ def call_llm_with_retry(
     client: Any,
     model: str,
     temperature: float,
+    top_p: float | None = None,
     max_tokens: int = 4096,
     max_retries: int = 3,
     backoff_schedule: tuple[float, ...] = (2.0, 5.0, 10.0),
@@ -1978,6 +1495,8 @@ def call_llm_with_retry(
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if top_p is not None:
+            kwargs["top_p"] = float(top_p)
         if extra_body is not None:
             kwargs["extra_body"] = extra_body
         t0 = time.perf_counter()
@@ -1999,9 +1518,14 @@ def call_llm_with_retry(
         choices = _get_field(response, "choices", None) or []
         choice = choices[0] if choices else None
         message = _get_field(choice, "message", None)
-        content = _get_field(message, "content", None)
-        if content is None:
-            content = ""
+        raw_content = _get_field(message, "content", None)
+        if raw_content is None:
+            raw_content = ""
+        clean_content, inline_think = _strip_think_tags(str(raw_content))
+        field_reasoning = _extract_reasoning_text(message)
+        reasoning_text = field_reasoning or inline_think
+        reasoning_chars = len(reasoning_text)
+
         finish_reason = _get_field(choice, "finish_reason", None)
         usage = _get_field(response, "usage", None)
         prompt_tokens = int(_get_field(usage, "prompt_tokens", 0) or 0)
@@ -2012,14 +1536,33 @@ def call_llm_with_retry(
         else:
             total_tokens = int(total_tokens_raw)
         completion_details = _get_field(usage, "completion_tokens_details", None)
-        reasoning_raw = _get_field(completion_details, "reasoning_tokens", 0)
-        try:
-            reasoning_tokens = int(reasoning_raw or 0)
-        except (TypeError, ValueError):
+        reasoning_raw = _get_field(completion_details, "reasoning_tokens", None)
+        api_reasoning: int | None = None
+        if reasoning_raw is not None:
+            try:
+                api_reasoning = int(reasoning_raw)
+            except (TypeError, ValueError):
+                api_reasoning = None
+
+        if api_reasoning is not None and (api_reasoning > 0 or not reasoning_text):
+            reasoning_tokens = max(0, api_reasoning)
+            reasoning_tokens_source = "api"
+        elif reasoning_text and completion_tokens > 0:
+            if not clean_content.strip():
+                reasoning_tokens = completion_tokens
+                reasoning_tokens_source = "exact_empty_content"
+            else:
+                denom = len(reasoning_text) + len(clean_content)
+                est = int(round(completion_tokens * (len(reasoning_text) / denom)))
+                reasoning_tokens = max(0, min(completion_tokens, est))
+                reasoning_tokens_source = "estimated_from_reasoning_field"
+        else:
             reasoning_tokens = 0
+            reasoning_tokens_source = "api" if api_reasoning is not None else "none"
+
         raw_model = _get_field(response, "model", None)
         return LLMResponse(
-            content=str(content),
+            content=clean_content,
             finish_reason=finish_reason,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -2028,6 +1571,8 @@ def call_llm_with_retry(
             latency_s=round(float(latency_s), 4),
             infra_retries=infra_retries,
             raw_model=str(raw_model) if raw_model is not None else None,
+            reasoning_tokens_source=reasoning_tokens_source,
+            reasoning_chars=reasoning_chars,
         )
 
     raise InfraError(  # pragma: no cover - loop always returns or raises
@@ -2091,8 +1636,29 @@ def resolve_llm_config(
             model or os.environ.get("OLLAMA_MODEL_SMALL") or "qwen2.5-coder:3b"
         )
         extra_body = {"options": {"num_ctx": 8192}}
+    elif prov == "ollama_qwen3_4b":
+        resolved_url = (
+            base_url
+            or os.environ.get("OLLAMA_BASE_URL")
+            or "http://127.0.0.1:11434/v1"
+        )
+        resolved_key = api_key or "ollama"
+        resolved_model = model or "qwen3:4b"
+        extra_body = {"options": {"num_ctx": 12288, "top_k": 20}}
+    elif prov == "ollama_qwen3_8b":
+        resolved_url = (
+            base_url
+            or os.environ.get("OLLAMA_BASE_URL")
+            or "http://127.0.0.1:11434/v1"
+        )
+        resolved_key = api_key or "ollama"
+        resolved_model = model or "qwen3:8b"
+        extra_body = {"options": {"num_ctx": 12288, "top_k": 20}}
     else:
         raise ValueError(f"Unknown provider: {provider!r}")
+
+    if prov.startswith("ollama") and is_qwen3_reasoning_model(resolved_model):
+        extra_body = {"options": {"num_ctx": 12288, "top_k": 20}}
 
     return {
         "provider": prov,
@@ -2106,6 +1672,49 @@ def resolve_llm_config(
 # ---------------------------------------------------------------------------
 # H. Main state machine & atomic persistence
 # ---------------------------------------------------------------------------
+
+DEFAULT_MAX_TOKENS_CLOUD = 12288
+DEFAULT_MAX_TOKENS_OLLAMA = 4096
+DEFAULT_MAX_TOKENS_OLLAMA_REASONING = 8192
+DEFAULT_LLM_TIMEOUT_CLOUD = 180.0
+DEFAULT_LLM_TIMEOUT_OLLAMA = 300.0
+
+
+def is_qwen3_reasoning_model(model: str | None) -> bool:
+    """Return True if ``model`` refers to a Qwen3 thinking/reasoning model."""
+    return "qwen3" in str(model or "").strip().lower()
+
+
+def default_max_tokens_for_provider(
+    provider: str, model: str | None = None
+) -> int:
+    """Return default completion token budget for the selected provider/model."""
+    prov = str(provider).strip().lower()
+    if prov.startswith("ollama"):
+        if is_qwen3_reasoning_model(model) or "qwen3" in prov:
+            return DEFAULT_MAX_TOKENS_OLLAMA_REASONING
+        return DEFAULT_MAX_TOKENS_OLLAMA
+    return DEFAULT_MAX_TOKENS_CLOUD
+
+
+def default_llm_timeout_for_provider(provider: str) -> float:
+    """Return default HTTP timeout (seconds) for the selected provider."""
+    prov = str(provider).strip().lower()
+    if prov.startswith("ollama"):
+        return DEFAULT_LLM_TIMEOUT_OLLAMA
+    return DEFAULT_LLM_TIMEOUT_CLOUD
+
+
+def default_sampling_for_model(
+    canonical_mode: str, model: str | None = None
+) -> tuple[float, float | None]:
+    """Return ``(temperature, top_p)`` respecting Qwen3 non-greedy thinking rules."""
+    if is_qwen3_reasoning_model(model):
+        return 0.6, 0.95
+    if canonical_mode == "V1_resample5":
+        return 0.7, None
+    return 0.0, None
+
 
 MODE_BUDGETS: dict[str, int] = {
     "V0": 1,
@@ -2239,6 +1848,11 @@ _METRIC_KEYS = (
     "recall_at_10",
     "recall_at_k",
     "serving_peak_wset_mb",
+    "base_wset_mb",
+    "base_rss_mb",
+    "base_peak_wset_mb",
+    "after_load_rss_mb",
+    "serving_end_rss_mb",
     "build_time_s",
     "build_peak_wset_mb",
     "effective_qps",
@@ -2401,6 +2015,8 @@ def _coerce_llm_response(resp: Any) -> LLMResponse:
             latency_s=float(resp.get("latency_s", 0.0) or 0.0),
             infra_retries=int(resp.get("infra_retries", 0) or 0),
             raw_model=resp.get("raw_model"),
+            reasoning_tokens_source=str(resp.get("reasoning_tokens_source", "api")),
+            reasoning_chars=int(resp.get("reasoning_chars", 0) or 0),
         )
     raise TypeError(f"llm_fn must return LLMResponse or dict, got {type(resp).__name__}")
 
@@ -2433,7 +2049,8 @@ def run_agent(
     base_url: str | None = None,
     api_key: str | None = None,
     temperature: float | None = None,
-    max_tokens: int = 4096,
+    top_p: float | None = None,
+    max_tokens: int | None = None,
     max_rounds: int | None = None,
     early_stop: bool = True,
     timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -2450,7 +2067,7 @@ def run_agent(
     eval_fn: Callable[..., dict[str, Any]] | None = None,
     client: Any = None,
     extra_body: dict[str, Any] | None = None,
-    llm_timeout_s: float = 120.0,
+    llm_timeout_s: float | None = None,
     k: int = DEFAULT_K,
     min_reps: int = DEFAULT_MIN_REPS,
     fast_reps: int = DEFAULT_FAST_REPS,
@@ -2545,10 +2162,11 @@ def run_agent(
     else:
         rounds_budget = budget
 
-    if temperature is None:
-        eff_temperature = 0.7 if canonical_mode == "V1_resample5" else 0.0
-    else:
-        eff_temperature = float(temperature)
+    eff_llm_timeout_s = (
+        default_llm_timeout_for_provider(provider)
+        if llm_timeout_s is None
+        else float(llm_timeout_s)
+    )
     eff_early_stop = bool(early_stop) and canonical_mode != "V1_resample5"
 
     rng = random.Random(int(seed))
@@ -2564,11 +2182,22 @@ def run_agent(
         llm_model = resolved_cfg.get("model")
         if eff_extra_body is None:
             eff_extra_body = resolved_cfg.get("extra_body")
+
+    default_temp, default_top_p = default_sampling_for_model(canonical_mode, llm_model)
+    eff_temperature = default_temp if temperature is None else float(temperature)
+    eff_top_p = default_top_p if top_p is None else float(top_p)
+    eff_max_tokens = (
+        default_max_tokens_for_provider(provider, llm_model)
+        if max_tokens is None
+        else int(max_tokens)
+    )
+
+    if llm_fn is None and llm_client is None and resolved_cfg is not None:
         try:
             llm_client = create_openai_client(
                 str(resolved_cfg.get("base_url") or ""),
                 str(resolved_cfg.get("api_key") or ""),
-                timeout_s=llm_timeout_s,
+                timeout_s=eff_llm_timeout_s,
             )
         except Exception as exc:
             err = ConfigError(
@@ -2582,6 +2211,9 @@ def run_agent(
                 "provider": provider,
                 "model": llm_model,
                 "temperature": eff_temperature,
+                "top_p": eff_top_p,
+                "max_tokens": eff_max_tokens,
+                "llm_timeout_s": eff_llm_timeout_s,
                 "seed": int(seed),
                 "constraints": _json_safe_value(constraints),
                 "oracle_best_feasible_qps": _json_safe_value(oracle),
@@ -2726,7 +2358,8 @@ def run_agent(
                     client=llm_client,
                     model=str(llm_model or ""),
                     temperature=eff_temperature,
-                    max_tokens=int(max_tokens),
+                    top_p=eff_top_p,
+                    max_tokens=eff_max_tokens,
                     extra_body=eff_extra_body,
                     rng=rng,
                 )
@@ -2774,8 +2407,9 @@ def run_agent(
         if resp.finish_reason == "length":
             parse_status = "LENGTH_TRUNCATED"
             parse_err = (
-                "Output truncated at max_tokens (finish_reason=length). "
-                "Return a shorter solution without extra commentary."
+                "Output truncated at max_tokens (finish_reason=length) before "
+                "producing complete output. Keep internal reasoning brief and "
+                "output only the concise code block or JSON object."
             )
             strategy_family = "truncated"
             strategy_key = "truncated:" + hashlib.sha256(
@@ -2953,6 +2587,8 @@ def run_agent(
             "strategy_key": strategy_key,
             "response_content": content,
             "reasoning_tokens": int(resp.reasoning_tokens),
+            "reasoning_tokens_source": str(resp.reasoning_tokens_source),
+            "reasoning_chars": int(resp.reasoning_chars),
             "prompt_tokens": int(resp.prompt_tokens),
             "completion_tokens": int(resp.completion_tokens),
             "total_tokens": int(resp.total_tokens),
@@ -3026,6 +2662,9 @@ def run_agent(
         "provider": provider,
         "model": llm_model,
         "temperature": eff_temperature,
+        "top_p": eff_top_p,
+        "max_tokens": eff_max_tokens,
+        "llm_timeout_s": eff_llm_timeout_s,
         "seed": int(seed),
         "constraints": _json_safe_value(constraints),
         "oracle_best_feasible_qps": _json_safe_value(oracle),
@@ -3043,6 +2682,9 @@ def run_agent(
         "total_prompt_tokens": total_prompt_tokens,
         "total_completion_tokens": total_completion_tokens,
         "total_reasoning_tokens": total_reasoning_tokens,
+        "reasoning_tokens_sources": sorted(
+            {str(r.get("reasoning_tokens_source", "api")) for r in rounds}
+        ),
         "total_tokens": total_tokens,
         "total_llm_latency_s": round(total_llm_latency_s, 4),
         "total_infra_retries": total_infra_retries,
@@ -3083,6 +2725,17 @@ __all__ = [
     "call_llm_with_retry",
     "create_openai_client",
     "resolve_llm_config",
+    "DEFAULT_MAX_TOKENS_CLOUD",
+    "DEFAULT_MAX_TOKENS_OLLAMA",
+    "DEFAULT_MAX_TOKENS_OLLAMA_REASONING",
+    "DEFAULT_LLM_TIMEOUT_CLOUD",
+    "DEFAULT_LLM_TIMEOUT_OLLAMA",
+    "UNPARSED_RECENT_MAX_CHARS",
+    "is_qwen3_reasoning_model",
+    "default_max_tokens_for_provider",
+    "default_llm_timeout_for_provider",
+    "default_sampling_for_model",
+    "strip_sensitive_env",
     "MODE_BUDGETS",
     "normalize_mode",
     "atomic_write_json",
