@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 3 推进中（T3.2a 216/216 已完成验收 → 待用户验收后进入 T3.2b 场景 C 云端旗舰上限或 T3.3 导出冻结）` ｜ **最新 Git Tag**：`v2-agent` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 3 推进中（T3.2a 216/216 与 T3.2b 24/24 均已完成 → 待用户验收 T3.2b 后进入 T3.3 导出冻结与设计关卡 4）` ｜ **最新 Git Tag**：`v2-agent` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -113,7 +113,11 @@
     - `C_V2_template_qwen3_8b_s42.json`（3 轮 `ivf_sq8`, `R=0.8990`, `66.17 MB`, `QPS=2,588.5`）、`s43`（5 轮 `ivf_sq8`, `R=0.8990`, `66.17 MB`, `QPS=2,582.1`）、`s44`（5 轮 `ivf_sq8`, `R=0.9930`, `66.16 MB`, `SUBOPTIMAL_PARAMS`）；
     - `C_V2_template_qwen3_4b_s43.json`（5 轮全选 `ivf_sq8`，止步 `70.46 MB` 惜败 `0.46 MB`）与 `C_V1_resample5_template_qwen3_4b_s42..44.json`（均 `regressed_after_success=True`，靠 `best-so-far` 锁盘）；
     - **测量口径备忘**：`exp_v1` 统一 `omp_threads=8`，勿与 Phase 1 `pareto_*.json` 默认线程的原始 QPS 混比；Stage 1（无 Ollama 散热占用）场景 A `exact` 为 `~61–68k QPS` vs Stages 2/3（Ollama 满载共享散热）`~43–49k QPS`。
-- [ ] **T3.2b 定向补充：场景 C 跨厂商云端旗舰上限（24 格，独立落盘 `outputs/runs/exp_v1_frontier_scenC/`）** — 经 `provider="opencode"` 接入 `kimi-k3.1-pro`（2.8T MoE / 104B 激活，零数据留存 `zdr=True`，`max_tokens=12288`，遵循官方固定思考采样），与主矩阵三档构成四级全公开参数阶梯；须待 `T3.2a` 跑满 `216/216` 停稳后，先过全量 `pytest` + 1 格冒烟验收再放量 24 格（绝不与 `T3.2a` 并发抢 CPU）。
+- [x] **T3.2b 定向补充：场景 C 跨厂商云端旗舰上限（24 格，独立落盘 `outputs/runs/exp_v1_frontier_scenC/`）** — 经 `provider="opencode"` 接入 `kimi-k3.1-pro`（2.8T MoE / 104B 激活，零数据留存 `zdr=True`，`max_tokens=12288`，`llm_timeout_s=240s`，省略 `temperature`/`top_p` 遵循官方固定思考采样）。
+  - **冒烟与正式执行**：先跑 1 格 `C/V2/template/s42` 冒烟至 `.local_data/smoke_kimi/`（`SUCCESS`, `r=4`, `388.3s`, `39,489` tok / 思考 `34,379` `api`, `98.4 tok/s`, R2 触发 `12,288` 截断）；用户确认额度后放量跑满 24 格（`exit_code=0`，全程 **`1h38m49s`** / `5,933.13s`，`0` 重试，防休眠正常释放，未触碰 `exp_v1/` 216 格）。
+  - **验收与账单**：`--check-status` 确认 **`completed=24/24`**｜`missing=0`｜`INFRA_ERROR=0`｜`CONFIG_ERROR=0`｜`corrupt/invalid=0`；`exp_v1/` 仍保持 `216` 文件完好。总账 **`604,755` tokens**（`prompt=74,621`, `completion=530,134`, `reasoning=522,695` = `86.4%`, 全部 `68` 轮 `reasoning_tokens_source="api"`），均速 **`98.4 tok/s`**，按 OpenCode Go 实扣比例估算正赛约 `~$5.56`（含冒烟约 `~$5.92`，占 5h `$12` 上限约半数、月 `$60` 约 `10%`）。
+  - **核心结果（单格 `n=3`，汇报精确计数）**：**`4/24`（`16.7%`）**｜桶：`SUCCESS=4, MEMORY_EXCEEDED=19, RECALL_BELOW_TARGET=1, SYNTAX_OR_API_ERROR=0`｜`11/68`（`16.2%`）轮触发 `12,288` 截断、`0` 非截断语法错｜`free`：`V0 0/3, V1 0/3, V1_resample5 0/3, V2 2/3`｜`template`：`V0 0/3, V1 0/3, V1_resample5 0/3, V2 2/3`（注：无反馈 `template` `21/21` 轮 `100%` 盲选 `hnsw` 零截断，`V2 template s44` 因 `3/5` 轮截断失败）。
+  - **四级公开参数阶梯闭环净增益（`V2 − V1_resample5`，`n=6` vs `6`）**：`qwen3:4b (4.0B)` **`-4/6`**（`0/6 vs 4/6`）→ `qwen3:8b (8.2B)` **`+1/6`**（`3/6 vs 2/6`）→ `deepseek-flash (552B/16B)` **`+2/6`**（`3/6 vs 1/6`）→ `kimi-k3.1-pro (2.8T/104B)` **`+4/6`**（`4/6 vs 0/6`）；获胜 `FQPS`：`kimi` `1,008.74–1,849.64` vs `deepseek-flash` `4,628.28–6,572.50`。
 - [ ] **T3.3 导出全部 300 DPI 核心 3 图 2 表并冻结数据** — 挑出场景 C「专家 vs Agent 轨迹对照」样本；打 Tag **`v3-exp-frozen`**。
 
 ---

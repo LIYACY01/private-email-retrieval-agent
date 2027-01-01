@@ -1,0 +1,189 @@
+{
+  "scenario_id": "C",
+  "mode": "V1",
+  "codegen_mode": "template",
+  "provider": "opencode",
+  "model": "kimi-k3.1-pro",
+  "temperature": null,
+  "top_p": null,
+  "max_tokens": 12288,
+  "llm_timeout_s": 240.0,
+  "seed": 43,
+  "constraints": {
+    "n_docs": 30000,
+    "dim": 384,
+    "k": 10,
+    "r_target": 0.85,
+    "m_limit": 70.0,
+    "b_limit": null
+  },
+  "oracle_best_feasible_qps": 1572.43,
+  "rounds_budget": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "prompt_chars": 3029,
+      "history_ledger_rows": 0,
+      "anti_deadlock_triggered": false,
+      "strategy_family": "hnsw",
+      "strategy_key": "hnsw:{\"M\": 32, \"efConstruction\": 256, \"efSearch\": 96}",
+      "response_content": "{\"algorithm\":\"hnsw\",\"params\":{\"M\":32,\"efConstruction\":256,\"efSearch\":96},\"reasoning\":\"HNSW avoids exhaustive 384-dimensional scans; the high-quality graph and efSearch=96 provide strong Recall@10 headroom, while vectors plus graph use roughly 52–55 MB, safely below the 70 MB cap.\"}",
+      "reasoning_tokens": 2953,
+      "reasoning_tokens_source": "api",
+      "reasoning_chars": 10692,
+      "prompt_tokens": 983,
+      "completion_tokens": 3040,
+      "total_tokens": 4023,
+      "finish_reason": "stop",
+      "llm_latency_s": 26.6336,
+      "infra_retries": 0,
+      "parsed_ok": true,
+      "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nHNSW_M = 32\nHNSW_EF_CONSTRUCTION = 256\nHNSW_EF_SEARCH = 96\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    index = faiss.IndexHNSWFlat(dim, HNSW_M, faiss.METRIC_L2)\n    index.hnsw.efConstruction = HNSW_EF_CONSTRUCTION\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.hnsw.efSearch = HNSW_EF_SEARCH\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+      "template_decision": {
+        "algorithm": "hnsw",
+        "params": {
+          "M": 32,
+          "efConstruction": 256,
+          "efSearch": 96
+        },
+        "reasoning": "HNSW avoids exhaustive 384-dimensional scans; the high-quality graph and efSearch=96 provide strong Recall@10 headroom, while vectors plus graph use roughly 52–55 MB, safely below the 70 MB cap."
+      },
+      "eval_ok": true,
+      "eval_status": "OK",
+      "metrics": {
+        "recall_at_10": 0.976,
+        "recall_at_k": 0.976,
+        "serving_peak_wset_mb": 105.926,
+        "base_wset_mb": 48.57,
+        "base_rss_mb": 48.57,
+        "base_peak_wset_mb": 48.57,
+        "after_load_rss_mb": 100.516,
+        "serving_end_rss_mb": 105.926,
+        "build_time_s": 4.314461,
+        "build_peak_wset_mb": 195.043,
+        "effective_qps": 8642.44,
+        "index_disk_mb": 51.7314,
+        "serving_wset_delta_mb": 57.356,
+        "serving_peak_delta_mb": 57.356,
+        "load_time_s": 0.060414,
+        "avg_search_s": 0.023142,
+        "thresholds": {
+          "r_target": 0.85,
+          "m_limit": 70.0,
+          "b_limit": null
+        }
+      },
+      "feasible_qps": 0.0,
+      "bucket": "MEMORY_EXCEEDED",
+      "bucket_detail": "serving_peak_wset_mb=105.93 > 70.00 MB (+35.93 MB)",
+      "feedback_sent_to_next_round": null,
+      "is_best_so_far": true
+    }
+  ],
+  "rounds_used": 1,
+  "final_status": "COMPLETED",
+  "final_bucket": "MEMORY_EXCEEDED",
+  "infra_error": null,
+  "final_best": {
+    "round": 1,
+    "strategy_family": "hnsw",
+    "strategy_key": "hnsw:{\"M\": 32, \"efConstruction\": 256, \"efSearch\": 96}",
+    "template_decision": {
+      "algorithm": "hnsw",
+      "params": {
+        "M": 32,
+        "efConstruction": 256,
+        "efSearch": 96
+      },
+      "reasoning": "HNSW avoids exhaustive 384-dimensional scans; the high-quality graph and efSearch=96 provide strong Recall@10 headroom, while vectors plus graph use roughly 52–55 MB, safely below the 70 MB cap."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nHNSW_M = 32\nHNSW_EF_CONSTRUCTION = 256\nHNSW_EF_SEARCH = 96\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    index = faiss.IndexHNSWFlat(dim, HNSW_M, faiss.METRIC_L2)\n    index.hnsw.efConstruction = HNSW_EF_CONSTRUCTION\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.hnsw.efSearch = HNSW_EF_SEARCH\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "MEMORY_EXCEEDED",
+    "bucket_detail": "serving_peak_wset_mb=105.93 > 70.00 MB (+35.93 MB)",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "recall_at_10": 0.976,
+      "recall_at_k": 0.976,
+      "serving_peak_wset_mb": 105.926,
+      "base_wset_mb": 48.57,
+      "base_rss_mb": 48.57,
+      "base_peak_wset_mb": 48.57,
+      "after_load_rss_mb": 100.516,
+      "serving_end_rss_mb": 105.926,
+      "build_time_s": 4.314461,
+      "build_peak_wset_mb": 195.043,
+      "effective_qps": 8642.44,
+      "index_disk_mb": 51.7314,
+      "serving_wset_delta_mb": 57.356,
+      "serving_peak_delta_mb": 57.356,
+      "load_time_s": 0.060414,
+      "avg_search_s": 0.023142,
+      "thresholds": {
+        "r_target": 0.85,
+        "m_limit": 70.0,
+        "b_limit": null
+      }
+    },
+    "feasible_qps_normalized": 0.0
+  },
+  "final_last": {
+    "round": 1,
+    "strategy_family": "hnsw",
+    "strategy_key": "hnsw:{\"M\": 32, \"efConstruction\": 256, \"efSearch\": 96}",
+    "template_decision": {
+      "algorithm": "hnsw",
+      "params": {
+        "M": 32,
+        "efConstruction": 256,
+        "efSearch": 96
+      },
+      "reasoning": "HNSW avoids exhaustive 384-dimensional scans; the high-quality graph and efSearch=96 provide strong Recall@10 headroom, while vectors plus graph use roughly 52–55 MB, safely below the 70 MB cap."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nHNSW_M = 32\nHNSW_EF_CONSTRUCTION = 256\nHNSW_EF_SEARCH = 96\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    index = faiss.IndexHNSWFlat(dim, HNSW_M, faiss.METRIC_L2)\n    index.hnsw.efConstruction = HNSW_EF_CONSTRUCTION\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.hnsw.efSearch = HNSW_EF_SEARCH\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "MEMORY_EXCEEDED",
+    "bucket_detail": "serving_peak_wset_mb=105.93 > 70.00 MB (+35.93 MB)",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "recall_at_10": 0.976,
+      "recall_at_k": 0.976,
+      "serving_peak_wset_mb": 105.926,
+      "base_wset_mb": 48.57,
+      "base_rss_mb": 48.57,
+      "base_peak_wset_mb": 48.57,
+      "after_load_rss_mb": 100.516,
+      "serving_end_rss_mb": 105.926,
+      "build_time_s": 4.314461,
+      "build_peak_wset_mb": 195.043,
+      "effective_qps": 8642.44,
+      "index_disk_mb": 51.7314,
+      "serving_wset_delta_mb": 57.356,
+      "serving_peak_delta_mb": 57.356,
+      "load_time_s": 0.060414,
+      "avg_search_s": 0.023142,
+      "thresholds": {
+        "r_target": 0.85,
+        "m_limit": 70.0,
+        "b_limit": null
+      }
+    }
+  },
+  "first_success_round": null,
+  "early_stopped": false,
+  "regressed_after_success": false,
+  "total_prompt_tokens": 983,
+  "total_completion_tokens": 3040,
+  "total_reasoning_tokens": 2953,
+  "reasoning_tokens_sources": [
+    "api"
+  ],
+  "total_tokens": 4023,
+  "total_llm_latency_s": 26.6336,
+  "total_infra_retries": 0,
+  "created_at_utc": "2027-01-01T06:39:34.129978+00:00"
+}
