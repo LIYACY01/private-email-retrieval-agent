@@ -95,6 +95,7 @@
 2. **单格重复次数与统计功效（`n=3` 限制）**：
    - 受单张消费级 8 GB GPU 连续运行时间约束（全 216 格约 10–11 小时），主矩阵单格固定 `n_repeats = 3`。单格 Wilson 95% 置信区间极宽（如 `0/3 = [0.0%, 56.1%]`、`2/3 = [20.8%, 93.9%]`、`3/3 = [43.9%, 100.0%]`），且实际已出现单次冒烟与正赛翻转案例（`qwen3:4b` 场景 C `V2 template`：`T2.4` 冒烟 `SUCCESS` → `exp_v1` `0/3`）。
    - **写作铁律**：严禁对 `n=3` 单格报 `mean ± std` 或宣称单格“显著”；统一汇报精确计数 `k/3` + Wilson 95% CI，核心趋势推断放在聚合层面（`n=18 / 36 / 72`）与逐轮轨迹证据上（若后续定向补测场景 C 争议格，单独注明补测批次与合并口径）。
+   - **`seed` 口径诚实声明（`agent_loop.py` 源码核验）**：Phase 1 数据划分与 `V_rand5` 中的 `seed=42` 为真随机种子（严格可复现）；但大模型实验中的 `seed=42/43/44` **并未传入云端/本地 LLM API 请求体**，仅用于试验编号（`trial_id`）及瞬态网络重试抖动（`uniform` jitter，正赛 `0` 重试未触发）。三局分化来源于 `qwen3`（`T=0.6`）、`kimi-k3.1-pro`（服务端固定思考采样）、`deepseek-flash V1_rs5`（`T=0.7`）及云端 MoE 集群并行浮点非确定性（`T=0.0` 下仍出现差异）。报告中须写为“3 次独立重复运行编号”，不得宣称 API 级确定性复现。
 3. **跨阶段 OpenMP 线程口径（严禁跨表混比原始 QPS）**：
    - Phase 1 冻结基线（`outputs/baselines/pareto_3k.json` / `pareto_30k.json`）生成于 P0-4 加固补丁之前（JSON 无 `omp_threads` 字段，运行在 FAISS 默认多线程调度下，存在线程争用开销），例如 `exact` 实测 `17,765.41 QPS`（3k）/ `1,111.62 QPS`（30k）。
    - Phase 3 主实验（`exp_v1`）统一通过 `bridge_worker.py` 固定 **`faiss.omp_set_num_threads(8)`**，消除了默认多线程争用，使 `exact` 达 `~45,047–64,125 QPS`（3k）/ `~6,523–6,677 QPS`（30k）。
@@ -136,5 +137,35 @@
 - **Fig 4（结果/讨论高光图，场景 C 四级阶梯 + 典型轨迹）**：左 `V1_rs5` vs `V2` 哑铃图（`-4/6 → +1/6 → +2/6 → +4/6`，附 Wilson 95% CI，**严禁宣称“单调 Scaling Law”**，须披露跨厂/跨采样规范与 `deepseek-flash` 组内 `T=0.0/0.7` 差异）；右 3–4 条逐轮自修正轨迹（由用户设计关卡 4 最终挑定）。
 - **Table 1 / Table 2 / Table 3**：Table 1 保留通道 2 专项；Table 2 仅涵 `exp_v1` 216 格透视汇总（Phase 1 默认线程 QPS 与 Phase 3 `omp_threads=8` QPS 严格拆列，80 格明细归入 `outputs/reports/supplementary/`）；Table 3 专列场景 C 四级模型对比并附 `qwen2.5-coder:3b/7b`（`n=1`）非推理预实验附注行。
 - **排版铁律**：A4 实宽 `6.3–6.5 in`、字号 ≥ 7–8 pt、去图内 `suptitle`（标题放 LaTeX caption）、Okabe-Ito 色盲友好配色 + hatch 纹理、`pdf.fonttype=42` 导出矢量 PDF + 300 DPI PNG、图例一律置数据区外。
+- **Fig 3 正交图例规范（方案 A，用户拍板）**：避免颜色与形状串味，右图底部图例拆为 3 行带标题的正交维度——`Model (color)` 用纯扁矩形色块（禁圆形）、`Mode (shape)` 用白底纯黑空心几何轮廓（`○ V0 / □ V1 / △ V1_rs5 / ◇ V2`）、`Source` 独立标 `api (exact)` / 虚线环 `estimated (ring)` / `V1_rs5→V2` 箭头，与左侧 `Outcomes (a)` 之间以细竖线隔开。
+
+---
+
+## 8. 场景 C 全部 24 局 `V2` 路径统计与 `Fig 4b` 代表性披露红线（反 Cherry-picking）
+
+> **用途**：Phase 4 撰写“定性轨迹与失败归因”小节及 `Fig 4b` 图注时**必须严格遵循**——`Fig 4b` 展示的是统一按 `seed=43` 抽样的 **4 条真实单局录像，绝非平均路径**。
+
+### 8.1 全量 24 局 `V2` 行为频率（`exp_v1` 18 局 + `exp_v1_frontier_scenC` 6 局）
+
+| 模型（`n=6`） | 最终胜率 | R1 首轮选择分布 | 遇 `LENGTH_TRUNCATED` | 尝试过 `ivf_sq8` | 典型主流路径 vs `s43` 入图单局代表性 |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| **`deepseek-flash`** | `3/6` | **`hnsw: 6/6`** | **`5/6`** | `4/6` | **极强代表性**：`tmpl s43` 与 `tmpl s44` 完全同构（`HNSW → PQ → TRUNC → SQ8*`） |
+| **`kimi-k3.1-pro`** | `4/6` | **`hnsw: 6/6`** | **`4/6`** | `4/6` | **极强代表性**：`4` 个赢局中 `3` 个走 `HNSW → PQ → (TRUNC) → SQ8*`；`free s43` 额外展示 `R4` 召回不足后 `R5` 补齐；反例 `tmpl s44` 展示 `3/5` 轮截断失败 |
+| **`qwen3:8b`** | `3/6` | `hnsw: 4/6`, `ivf_sq8: 2/6` | **`0/6`** | **`5/6`** | **大方向代表、路径偏长**：符合“零截断 + 高概率发现 `ivf_sq8`”，但 `tmpl s43` 历遍 5 个家族才破局（另两赢局仅 2–3 轮） |
+| **`qwen3:4b`** | `0/6` | `TRUNC: 2`, `hnsw: 2`, `ivf_sq8: 1`, `ivf_flat: 1` | `3/6` | `3/6` | **局部典型（须明示非全貌）**：`tmpl s43` 仅展示“选对 `SQ8` 但步长过小、差 `0.46 MB` 惜败”1 种死法；其余 5 局主表现为乱跳、`TRUNC`（`3/6`）与 `PARSE_ERROR`（`1/6`） |
+
+**云端两档合计（`deepseek-flash + kimi-k3.1-pro`，`n=12`）**：
+- `12/12`（`100%`）首轮全从 `HNSW` 起步撞 `70 MB` 内存墙；
+- `9/12`（`75%`）至少触发 `1` 次 `12,288`-token 过度思考截断；
+- `8/12`（`67%`）自主切换至 `ivf_sq8`；全部 `7` 个赢局中 **`5/7` 为 `HNSW → PQ → … → SQ8` 路线**（其中 **`4/7`** 中途经历截断自愈）。
+
+### 8.2 写作硬红线与备选反例锚点
+1. **`Fig 4b` 图注必写**：明确注明“4 条统一按 `seed=43` 选取的单局真实轨迹案例（非平均趋势）”；正文必须紧跟 8.1 节的全量频率统计，**严禁暗示 `qwen3:4b` 6 局全部死磕 `ivf_sq8`**，也**严禁暗示 `qwen3:8b` 每局都走满 5 轮**。
+2. **5 条关卡 4 候选轨迹锚点与已拍板定性归因标签（2027-01-01 用户拍板：`Fig 4b` 维持统一按 `s43` 抽样的前 4 条）**：
+   - `outputs/runs/exp_v1/C_V2_template_qwen3_4b_s43.json`（`MEMORY_EXCEEDED`, `72.28 → 70.46 → 71.53 MB`, `29,887` tok）→ **选对家族但步子太小、差 `0.46 MB` 惜败**（仅代表 `4B` 6 局里最可惜的 1 种死法）
+   - `outputs/runs/exp_v1/C_V2_template_qwen3_8b_s43.json`（`SUCCESS`, `FQPS=2,582.09`, `24,842` tok）→ **靠跨家族试错最终破局**（前 4 轮连续撞内存墙，末轮切入 `SQ8`，`0` 截断）
+   - `outputs/runs/exp_v1/C_V2_template_deepseek-flash_s43.json`（`SUCCESS`, `FQPS=4,628.28`, `29,287` tok, `R3` 截断自愈）→ **双障自愈（撞内存墙 + 过度思考截断后切对 `SQ8`）**
+   - `outputs/runs/exp_v1_frontier_scenC/C_V2_free_kimi-k3.1-pro_s43.json`（`SUCCESS`, `FQPS=1,010.91`, `48,260` tok, `R3` 截断 + `R4` 召回修正）→ **三段式闭环自修正（内存 → 截断 → 召回调参）**
+   - `outputs/runs/exp_v1_frontier_scenC/C_V2_template_kimi-k3.1-pro_s44.json`（正文备选反例：`MEMORY_EXCEEDED`, `3/5` 轮满 `12,288` 截断，`61,175` tok）→ **过度思考耗尽预算（`Overthinking` 截断翻车）**
 
 

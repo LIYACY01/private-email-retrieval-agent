@@ -1520,4 +1520,209 @@ def test_reporter_python_m_entrypoint(tmp_path: Path) -> None:
     assert "Report bundle exported:" in proc.stdout
     assert (out_reps / "summary.json").is_file()
     assert (out_figs / "fig1_pareto_frontiers.png").is_file()
+    assert (out_figs / "fig4_frontier_ladder_and_trajectories.png").is_file()
+    assert (out_reps / "table3_scenario_c_frontier.md").is_file()
+
+
+# ---------------------------------------------------------------------------
+# 12. T3.3 multi-batch isolation, scope separation, QPS split, and 4-fig export
+# ---------------------------------------------------------------------------
+def test_t33_load_run_batches_collision_guard(tmp_path: Path) -> None:
+    from src.reporter import load_run_batches
+
+    b1 = tmp_path / "exp_v1"
+    b2 = tmp_path / "t2_4_smoke_v3"
+    t_main = _simple_trace(
+        scenario_id="C", mode="V2", model="qwen3:4b", seed=42, bucket="MEMORY_EXCEEDED"
+    )
+    t_smoke = _simple_trace(
+        scenario_id="C", mode="V2", model="qwen3:4b", seed=42, bucket="SUCCESS"
+    )
+    _write_run_file(b1, "C_V2_free_qwen3_4b_s42.json", t_main)
+    _write_run_file(b2, "C_V2_free_qwen3_4b_s42.json", t_smoke)
+
+    with pytest.raises(ValueError, match="Cross-batch cell/seed collision"):
+        load_run_batches([b1, b2])
+
+    # Non-colliding batches load cleanly and carry distinct _source_batch labels.
+    b3 = tmp_path / "exp_v1_frontier_scenC"
+    t_kimi = _simple_trace(
+        scenario_id="C", mode="V2", model="kimi-k3.1-pro", seed=42, bucket="SUCCESS"
+    )
+    _write_run_file(b3, "C_V2_free_kimi_s42.json", t_kimi)
+    loaded, invalid, names = load_run_batches([b1, b3])
+    assert names == ["exp_v1", "exp_v1_frontier_scenC"]
+    assert not invalid
+    assert {r["_source_batch"] for r in loaded} == {"exp_v1", "exp_v1_frontier_scenC"}
+
+    # aggregate_experiment_runs also rejects cross-batch collision on pre-loaded dicts.
+    t_a = dict(t_main, _source_batch="exp_v1", _source_file="a.json")
+    t_b = dict(t_smoke, _source_batch="t2_4_smoke_v3", _source_file="b.json")
+    with pytest.raises(ValueError, match="Cross-batch cell/seed collision"):
+        aggregate_experiment_runs([t_a, t_b])
+
+
+def test_t33_scope_isolation_excludes_frontier_from_main_and_splits_qps(
+    tmp_path: Path,
+) -> None:
+    b_main = tmp_path / "exp_v1"
+    b_front = tmp_path / "exp_v1_frontier_scenC"
+
+    def _round_src(bkt: str, src: str, fqps: float = 0.0) -> dict[str, Any]:
+        r = _round(1, bkt, fqps, prompt_tokens=500, completion_tokens=1000, reasoning_tokens=800)
+        r["reasoning_tokens_source"] = src
+        return r
+
+    # Main model covers A, B, C across V1_resample5 and V2.
+    for sid in ("A", "B", "C"):
+        for cg in ("free", "template"):
+            for seed in (42, 43, 44):
+                bkt_v2 = "SUCCESS" if (sid != "C" or seed != 44) else "MEMORY_EXCEEDED"
+                bkt_v1 = "SUCCESS" if sid != "C" else "MEMORY_EXCEEDED"
+                _write_run_file(
+                    b_main,
+                    f"{sid}_V2_{cg}_ds_{seed}.json",
+                    _make_trace(
+                        scenario_id=sid,
+                        mode="V2",
+                        codegen_mode=cg,
+                        model="deepseek-flash",
+                        seed=seed,
+                        rounds=[_round_src(bkt_v2, "api", 5000.0 if bkt_v2 == "SUCCESS" else 0.0)],
+                        extra={"temperature": 0.0, "max_tokens": 12288},
+                    ),
+                )
+                _write_run_file(
+                    b_main,
+                    f"{sid}_V1r5_{cg}_ds_{seed}.json",
+                    _make_trace(
+                        scenario_id=sid,
+                        mode="V1_resample5",
+                        codegen_mode=cg,
+                        model="deepseek-flash",
+                        seed=seed,
+                        rounds=[_round_src(bkt_v1, "api", 4500.0 if bkt_v1 == "SUCCESS" else 0.0)],
+                        extra={"temperature": 0.7, "max_tokens": 12288},
+                    ),
+                )
+
+    # Frontier kimi-k3.1-pro covers ONLY Scenario C (with omitted temp/top_p).
+    for cg in ("free", "template"):
+        for seed in (42, 43, 44):
+            _write_run_file(
+                b_front,
+                f"C_V2_{cg}_kimi_{seed}.json",
+                _make_trace(
+                    scenario_id="C",
+                    mode="V2",
+                    codegen_mode=cg,
+                    model="kimi-k3.1-pro",
+                    seed=seed,
+                    rounds=[_round_src("SUCCESS" if seed == 42 else "MEMORY_EXCEEDED", "api", 1200.0 if seed == 42 else 0.0)],
+                    extra={"temperature": None, "top_p": None, "max_tokens": 12288},
+                ),
+            )
+            _write_run_file(
+                b_front,
+                f"C_V1r5_{cg}_kimi_{seed}.json",
+                _make_trace(
+                    scenario_id="C",
+                    mode="V1_resample5",
+                    codegen_mode=cg,
+                    model="kimi-k3.1-pro",
+                    seed=seed,
+                    rounds=[_round_src("MEMORY_EXCEEDED", "api", 0.0)],
+                    extra={"temperature": None, "top_p": None, "max_tokens": 12288},
+                ),
+            )
+
+    fig_dir = tmp_path / "figs"
+    rep_dir = tmp_path / "reps"
+    bundle = export_report_bundle(
+        runs_dirs=[b_main, b_front],
+        baselines_dir=BASELINES_DIR if (BASELINES_DIR / "pareto_3k.json").is_file() else tmp_path / "none",
+        out_figures_dir=fig_dir,
+        out_reports_dir=rep_dir,
+        dpi=120,
+    )
+    agg = bundle["aggregation"]
+    assert agg["main_matrix_models"] == ["deepseek-flash"]
+    assert agg["frontier_only_models"] == ["kimi-k3.1-pro"]
+    assert agg["scope_buckets"]["MAIN_ALL"]["n_valid"] == 36
+    assert agg["scope_buckets"]["FRONTIER_C"]["n_valid"] == 12
+    assert agg["scope_buckets"]["C_ONLY_ALL"]["n_valid"] == 24
+
+    # Table 2 must contain deepseek-flash, split QPS columns, and NEVER have kimi rows.
+    t2_csv = (rep_dir / "table2_ablation_and_economics.csv").read_text(encoding="utf-8")
+    assert "Phase1DefaultThreadFQPS" in t2_csv
+    assert "ExpV1Omp8FQPSMedian" in t2_csv
+    assert "ReasoningSource" in t2_csv
+    assert "SamplingRegime" in t2_csv
+    t2_data_lines = t2_csv.strip().splitlines()[1:]
+    assert not any("kimi-k3.1-pro" in line for line in t2_data_lines)
+
+    # Table 2b must NOT contain any mixed GLOBAL row.
+    t2b_csv = (rep_dir / "table2_failure_buckets.csv").read_text(encoding="utf-8")
+    assert not any(line.startswith("GLOBAL,") for line in t2b_csv.splitlines()[1:])
+    assert any(line.startswith("MAIN_ALL,") for line in t2b_csv.splitlines()[1:])
+    assert any(line.startswith("FRONTIER_C,") for line in t2b_csv.splitlines()[1:])
+    assert any(line.startswith("C_ONLY_ALL,") for line in t2b_csv.splitlines()[1:])
+
+    # Table 3 must contain both tiers, kimi fixed-sampling disclosure, and +4/+2 deltas.
+    t3_csv = (rep_dir / "table3_scenario_c_frontier.csv").read_text(encoding="utf-8")
+    assert "kimi-k3.1-pro" in t3_csv
+    assert "server-fixed thinking" in t3_csv
+    assert "+2/6" in t3_csv
+    assert "+4/6" in t3_csv
+
+    # All 4 figures + supplementary CSVs must exist and be non-empty.
+    for fn in (
+        "fig1_pareto_frontiers.png",
+        "fig1_pareto_frontiers.pdf",
+        "fig2_ablation_pass_rates.png",
+        "fig2_ablation_pass_rates.pdf",
+        "fig3_failure_buckets_and_cost.png",
+        "fig3_failure_buckets_and_cost.pdf",
+        "fig4_frontier_ladder_and_trajectories.png",
+        "fig4_frontier_ladder_and_trajectories.pdf",
+    ):
+        p = fig_dir / fn
+        assert p.is_file() and p.stat().st_size > 0, fn
+    for sfn in (
+        "all_cells_80.csv",
+        "failure_buckets_all_cells.csv",
+        "scenario_c_ladder_pairs.csv",
+        "non_llm_baselines_detail.csv",
+    ):
+        sp = rep_dir / "supplementary" / sfn
+        assert sp.is_file() and sp.stat().st_size > 0, sfn
+
+
+def test_t33_reasoning_source_and_mutual_exclusive_runs_args(tmp_path: Path) -> None:
+    def _r(src: str) -> dict[str, Any]:
+        r = _round(1, "MEMORY_EXCEEDED", 0.0, prompt_tokens=100, completion_tokens=500, reasoning_tokens=450)
+        r["reasoning_tokens_source"] = src
+        return r
+
+    t_est = _make_trace(
+        scenario_id="C", mode="V2", model="qwen3:4b", seed=1,
+        rounds=[_r("estimated_from_reasoning_field"), _r("exact_empty_content")],
+        extra={"temperature": 0.6, "top_p": 0.95, "max_tokens": 8192},
+    )
+    t_api = _make_trace(
+        scenario_id="C", mode="V2", model="deepseek-flash", seed=1,
+        rounds=[_r("api")],
+        extra={"temperature": 0.0, "max_tokens": 12288},
+    )
+    agg = aggregate_experiment_runs([t_est, t_api])
+    c_est = _find_cell(agg, scenario_id="C", model="qwen3:4b")
+    c_api = _find_cell(agg, scenario_id="C", model="deepseek-flash")
+    assert c_est["tokens"]["reasoning_tokens_source"] == "est+exact_empty"
+    assert c_est["tokens"]["reasoning_tokens_source_is_api_only"] is False
+    assert c_api["tokens"]["reasoning_tokens_source"] == "api"
+    assert c_api["tokens"]["reasoning_tokens_source_is_api_only"] is True
+    assert "T=0.6" in c_est["sampling_regime"]
+
+    with pytest.raises(ValueError, match="not both"):
+        export_report_bundle(runs_dir=tmp_path, runs_dirs=[tmp_path])
 

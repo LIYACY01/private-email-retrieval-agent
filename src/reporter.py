@@ -3,11 +3,15 @@
 This module implements:
   - Wilson confidence intervals and unbiased ``pass@k`` / ``pass^k`` estimators.
   - Privacy-safe single-query Top-K Markdown tables plus timeline and PCA plots.
-  - Batch trace loading and strict per-cell aggregation that excludes
-    ``INFRA_ERROR`` / ``CONFIG_ERROR`` / invalid traces from all capability
-    denominators while accounting for their token usage separately.
-  - Export of the core 3-figure / 2-table report bundle with sanitized,
-    relative-path-only artifacts.
+  - Multi-batch trace loading with an explicit allow-list (never scanning
+    ``outputs/runs/`` recursively) and cross-batch collision protection.
+  - Strict per-cell and scenario-scoped aggregation that excludes
+    ``INFRA_ERROR`` / ``CONFIG_ERROR`` / invalid traces from capability
+    denominators, isolates ``exp_v1`` (216) from ``exp_v1_frontier_scenC``
+    (24), and propagates ``reasoning_tokens_source`` and sampling regimes.
+  - Export of the publication-grade 4-figure / 3-table report bundle plus
+    ``outputs/reports/supplementary/`` CSVs with sanitized, relative-path
+    artifacts.
 
 All outputs are deterministic, privacy-safe, and use English-only chart labels
 to avoid CJK font issues in headless ``Agg`` rendering.
@@ -31,7 +35,11 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.legend_handler import HandlerTuple
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch, Rectangle
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -41,7 +49,7 @@ if str(REPO_ROOT) not in sys.path:
 from src.agent_loop import normalize_mode, sanitize_trace_text  # noqa: E402
 from src.baselines import FAILURE_BUCKETS, SCENARIOS  # noqa: E402
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "2.0"
 EXCLUDED_TERMINAL_STATUSES: tuple[str, ...] = ("INFRA_ERROR", "CONFIG_ERROR")
 FAILURE_ONLY_BUCKETS: tuple[str, ...] = (
     "SYNTAX_OR_API_ERROR",
@@ -50,25 +58,239 @@ FAILURE_ONLY_BUCKETS: tuple[str, ...] = (
     "SUBOPTIMAL_PARAMS",
 )
 OUTCOME_BUCKETS: tuple[str, ...] = FAILURE_BUCKETS
+OUTCOME_ORDER_STACKED: tuple[str, ...] = (
+    "SUCCESS",
+    "MEMORY_EXCEEDED",
+    "RECALL_BELOW_TARGET",
+    "SUBOPTIMAL_PARAMS",
+    "SYNTAX_OR_API_ERROR",
+)
 Z_95: float = 1.959963984540054
+FIG_W_FULL: float = 6.4
 
+DEFAULT_RUN_BATCHES: tuple[str, ...] = ("exp_v1", "exp_v1_frontier_scenC")
+DEFAULT_PILOT_TRACES: tuple[str, ...] = (
+    "t2_4_smoke_v2/C_V2_free_qwen2.5-coder_3b_s42.json",
+    "t2_4_smoke_v2/C_V2_free_qwen2.5-coder_7b_s42.json",
+    "t2_4_smoke_v3/C_V2_template_qwen2.5-coder_7b_s42.json",
+)
+DEFAULT_EXEMPLAR_TRACES: tuple[str, ...] = (
+    "exp_v1/C_V2_template_qwen3_4b_s43.json",
+    "exp_v1/C_V2_template_qwen3_8b_s43.json",
+    "exp_v1/C_V2_template_deepseek-flash_s43.json",
+    "exp_v1_frontier_scenC/C_V2_free_kimi-k3.1-pro_s43.json",
+)
+FRONTIER_BATCH_NAMES: frozenset[str] = frozenset({"exp_v1_frontier_scenC"})
+MODE_ORDER: tuple[str, ...] = ("V0", "V1", "V1_resample5", "V2")
+MODE_DISPLAY: dict[str, str] = {
+    "V0": "V0",
+    "V1": "V1",
+    "V1_resample5": "V1_rs5",
+    "V2": "V2",
+}
+MODE_MARKERS: dict[str, str] = {
+    "V0": "o",
+    "V1": "s",
+    "V1_resample5": "^",
+    "V2": "D",
+}
+
+# Okabe-Ito colorblind-safe palette
 ENGINE_STYLE: dict[str, dict[str, Any]] = {
-    "exact": {"label": "Exact Flat", "color": "#1f2937", "marker": "D", "zorder": 5},
-    "hnsw": {"label": "HNSW", "color": "#2563eb", "marker": "o", "zorder": 4},
-    "ivf_flat": {"label": "IVF-Flat", "color": "#d97706", "marker": "s", "zorder": 3},
-    "ivf_pq": {"label": "IVF-PQ", "color": "#dc2626", "marker": "^", "zorder": 4},
-    "ivf_sq8": {"label": "IVF-SQ8", "color": "#059669", "marker": "P", "zorder": 5},
+    "exact": {"label": "Exact Flat", "color": "#000000", "marker": "D", "zorder": 5},
+    "hnsw": {"label": "HNSW", "color": "#0072B2", "marker": "o", "zorder": 4},
+    "ivf_flat": {"label": "IVF-Flat", "color": "#E69F00", "marker": "s", "zorder": 3},
+    "ivf_pq": {"label": "IVF-PQ", "color": "#D55E00", "marker": "^", "zorder": 4},
+    "ivf_sq8": {"label": "IVF-SQ8", "color": "#009E73", "marker": "P", "zorder": 6},
 }
 
 OUTCOME_COLORS: dict[str, str] = {
-    "SYNTAX_OR_API_ERROR": "#991b1b",
-    "MEMORY_EXCEEDED": "#dc2626",
-    "RECALL_BELOW_TARGET": "#f59e0b",
-    "SUBOPTIMAL_PARAMS": "#3b82f6",
-    "SUCCESS": "#059669",
+    "SUCCESS": "#009E73",
+    "MEMORY_EXCEEDED": "#D55E00",
+    "RECALL_BELOW_TARGET": "#E69F00",
+    "SUBOPTIMAL_PARAMS": "#0072B2",
+    "SYNTAX_OR_API_ERROR": "#CC79A7",
+}
+
+OUTCOME_HATCHES: dict[str, str] = {
+    "SUCCESS": "",
+    "MEMORY_EXCEEDED": "///",
+    "RECALL_BELOW_TARGET": "...",
+    "SUBOPTIMAL_PARAMS": "\\\\\\",
+    "SYNTAX_OR_API_ERROR": "xxx",
+}
+
+OUTCOME_SHORT_LABELS: dict[str, str] = {
+    "SUCCESS": "SUCCESS",
+    "MEMORY_EXCEEDED": "MEMORY",
+    "RECALL_BELOW_TARGET": "RECALL",
+    "SUBOPTIMAL_PARAMS": "SUBOPT",
+    "SYNTAX_OR_API_ERROR": "SYNTAX/TRUNC",
+}
+
+MODEL_TIERS: dict[str, dict[str, Any]] = {
+    "qwen3:4b": {
+        "order": 0,
+        "short_label": "qwen3:4b\n(4.0B)",
+        "compact_label": "qwen3:4b (4.0B)",
+        "tier_label": "qwen3:4b\n4.0B dense",
+        "tiny_label": "4B",
+        "deployment": "Local 8GB Q4_K_M",
+        "total_params": "4.0B",
+        "active_params": "4.0B",
+        "total_params_b": 4.0,
+        "active_params_b": 4.0,
+        "is_frontier": False,
+        "sampling_regime": "T=0.6, top_p=0.95, top_k=20 (official)",
+        "color": "#56B4E9",
+        "marker": "o",
+    },
+    "qwen3:8b": {
+        "order": 1,
+        "short_label": "qwen3:8b\n(8.2B)",
+        "compact_label": "qwen3:8b (8.2B)",
+        "tier_label": "qwen3:8b\n8.2B dense",
+        "tiny_label": "8B",
+        "deployment": "Local 8GB Q4_K_M",
+        "total_params": "8.2B",
+        "active_params": "8.2B",
+        "total_params_b": 8.2,
+        "active_params_b": 8.2,
+        "is_frontier": False,
+        "sampling_regime": "T=0.6, top_p=0.95, top_k=20 (official)",
+        "color": "#0072B2",
+        "marker": "s",
+    },
+    "deepseek-flash": {
+        "order": 2,
+        "short_label": "deepseek-flash\n(552B / 16B)",
+        "compact_label": "deepseek-flash (552B/16B)",
+        "tier_label": "deepseek-flash\n552B / 16B MoE",
+        "tiny_label": "DS-Flash",
+        "deployment": "Cloud API",
+        "total_params": "~552B",
+        "active_params": "~16B",
+        "total_params_b": 552.0,
+        "active_params_b": 16.0,
+        "is_frontier": False,
+        "sampling_regime": "V0/V1/V2: T=0.0; V1_rs5: T=0.7",
+        "color": "#E69F00",
+        "marker": "^",
+    },
+    "kimi-k3.1-pro": {
+        "order": 3,
+        "short_label": "kimi-k3.1-pro\n(2.8T / 104B)",
+        "compact_label": "kimi-k3.1-pro (2.8T/104B)",
+        "tier_label": "kimi-k3.1-pro\n2.8T / 104B MoE",
+        "tiny_label": "Kimi-Pro",
+        "deployment": "Cloud API (zdr)",
+        "total_params": "~2.8T",
+        "active_params": "104B",
+        "total_params_b": 2800.0,
+        "active_params_b": 104.0,
+        "is_frontier": True,
+        "sampling_regime": "server-fixed thinking (temp/top_p omitted)",
+        "color": "#CC79A7",
+        "marker": "D",
+    },
+}
+
+_FALLBACK_MODEL_COLORS: tuple[str, ...] = (
+    "#56B4E9",
+    "#0072B2",
+    "#E69F00",
+    "#CC79A7",
+    "#009E73",
+    "#D55E00",
+)
+
+_PUB_RC: dict[str, Any] = {
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+    "font.size": 7.5,
+    "axes.titlesize": 8.2,
+    "axes.labelsize": 7.8,
+    "xtick.labelsize": 7.0,
+    "ytick.labelsize": 7.0,
+    "legend.fontsize": 6.8,
+    "axes.linewidth": 0.7,
+    "xtick.major.width": 0.6,
+    "ytick.major.width": 0.6,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "hatch.linewidth": 0.45,
 }
 
 _BASELINE_ORDER = ("V_const", "V_rand5", "V_rule")
+
+
+def _model_meta(model: str) -> dict[str, Any]:
+    meta = MODEL_TIERS.get(model)
+    if meta is not None:
+        return meta
+    idx = sum(ord(ch) for ch in str(model)) % len(_FALLBACK_MODEL_COLORS)
+    return {
+        "order": 100,
+        "short_label": str(model),
+        "compact_label": str(model),
+        "tier_label": str(model),
+        "tiny_label": str(model)[:10],
+        "deployment": "unknown",
+        "total_params": "n/a",
+        "active_params": "n/a",
+        "total_params_b": None,
+        "active_params_b": None,
+        "is_frontier": False,
+        "sampling_regime": "unknown",
+        "color": _FALLBACK_MODEL_COLORS[idx],
+        "marker": "o",
+    }
+
+
+def _model_sort_key(model: str) -> tuple[int, str]:
+    return (int(_model_meta(model)["order"]), str(model))
+
+
+def _mode_sort_key(mode: str) -> tuple[int, str]:
+    try:
+        return (MODE_ORDER.index(mode), str(mode))
+    except ValueError:
+        return (99, str(mode))
+
+
+def _source_label_summary(source_counts: dict[str, int]) -> tuple[str, bool]:
+    """Summarize per-round reasoning token source counts into a compact label.
+
+    Returns ``(label, is_exact)`` where ``is_exact`` is True only when every
+    recorded round came from exact API reporting (``api``) or exact empty
+    content (``exact_empty_content``).
+    """
+    clean = {k: int(v) for k, v in source_counts.items() if int(v) > 0}
+    if not clean:
+        return "unknown", False
+    keys = set(clean.keys())
+    if keys == {"api"}:
+        return "api", True
+    if keys == {"exact_empty_content"}:
+        return "exact_empty", True
+    if keys == {"estimated_from_reasoning_field"}:
+        return "estimated", False
+    if keys == {"none"}:
+        return "none", True
+    if keys == {"estimated_from_reasoning_field", "exact_empty_content"}:
+        return "est+exact_empty", False
+    if "api" in keys and "estimated_from_reasoning_field" in keys:
+        return "mixed(api+est)", False
+    if "estimated_from_reasoning_field" in keys:
+        return "estimated(mixed)", False
+    return "+".join(sorted(keys)), False
+
+
+def _reasoning_source_is_api_only(source_counts: dict[str, int]) -> bool:
+    clean = {k: int(v) for k, v in source_counts.items() if int(v) > 0}
+    return bool(clean) and set(clean.keys()) == {"api"}
 
 
 # ---------------------------------------------------------------------------
@@ -496,11 +718,12 @@ def _save_figure(
 ) -> tuple[Path, Path | None]:
     png_path = Path(out_path)
     png_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(png_path, dpi=int(dpi), bbox_inches="tight")
-    pdf_path: Path | None = None
-    if also_pdf:
-        pdf_path = png_path.with_suffix(".pdf")
-        fig.savefig(pdf_path, dpi=int(dpi), bbox_inches="tight")
+    with plt.rc_context({"pdf.fonttype": 42, "ps.fonttype": 42}):
+        fig.savefig(png_path, dpi=int(dpi), bbox_inches="tight", pad_inches=0.05)
+        pdf_path: Path | None = None
+        if also_pdf:
+            pdf_path = png_path.with_suffix(".pdf")
+            fig.savefig(pdf_path, dpi=int(dpi), bbox_inches="tight", pad_inches=0.05)
     return png_path, pdf_path
 
 
@@ -866,12 +1089,22 @@ def load_run_traces(
     runs_dir: Path | str,
     *,
     pattern: str = "*.json",
+    source_batch: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Load run trace JSON files from a directory in deterministic order."""
+    """Load run trace JSON files from a single directory in deterministic order.
+
+    Never scans subdirectories recursively so pilot/smoke folders cannot leak
+    into frozen experiment batches.
+    """
     directory = Path(runs_dir)
     if not directory.is_dir():
         return [], []
 
+    batch_label = (
+        str(source_batch).strip()
+        if source_batch is not None and str(source_batch).strip()
+        else directory.name
+    )
     loaded: list[dict[str, Any]] = []
     invalid: list[dict[str, Any]] = []
     candidate_paths = sorted(directory.glob(pattern), key=lambda p: p.name)
@@ -882,15 +1115,137 @@ def load_run_traces(
             with path.open("r", encoding="utf-8") as fh:
                 data = json.load(fh)
         except Exception:
-            invalid.append({"file": path.name, "reason": "invalid_json"})
+            invalid.append(
+                {"file": path.name, "source_batch": batch_label, "reason": "invalid_json"}
+            )
             continue
         if not isinstance(data, dict):
-            invalid.append({"file": path.name, "reason": "not_dict"})
+            invalid.append(
+                {"file": path.name, "source_batch": batch_label, "reason": "not_dict"}
+            )
             continue
         record = dict(data)
         record["_source_file"] = path.name
+        record["_source_batch"] = batch_label
         loaded.append(record)
     return loaded, invalid
+
+
+def load_run_batches(
+    runs_dirs: Sequence[Path | str | tuple[str, Path | str]],
+    *,
+    pattern: str = "*.json",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Load traces strictly from an explicit allow-list of batch directories.
+
+    Raises ``ValueError`` immediately if two distinct batches contain the same
+    ``(scenario_id, model, mode, codegen_mode, seed)`` key.
+    """
+    all_loaded: list[dict[str, Any]] = []
+    all_invalid: list[dict[str, Any]] = []
+    loaded_batches: list[str] = []
+    seen_batch_keys: dict[tuple[str, str, str, str, Any], tuple[str, str]] = {}
+
+    for item in runs_dirs:
+        if isinstance(item, tuple):
+            batch_label, raw_dir = str(item[0]).strip(), Path(item[1])
+        else:
+            raw_dir = Path(item)
+            batch_label = raw_dir.name
+        if not batch_label:
+            raise ValueError(f"Empty batch label for directory: {raw_dir}")
+        if not raw_dir.is_dir():
+            continue
+        loaded_batches.append(batch_label)
+        traces, invalid = load_run_traces(
+            raw_dir, pattern=pattern, source_batch=batch_label
+        )
+        for trace in traces:
+            seed_key = _seed_match_key(trace.get("seed"))
+            if seed_key is not None:
+                s_id, model, mode, cg = _cell_key(trace)
+                full_key = (s_id, model, mode, cg, seed_key)
+                prev = seen_batch_keys.get(full_key)
+                if prev is not None and prev[0] != batch_label:
+                    raise ValueError(
+                        "Cross-batch cell/seed collision detected for "
+                        f"({s_id}, {model}, {mode}, {cg}, seed={trace.get('seed')}): "
+                        f"batch '{prev[0]}' ({prev[1]}) vs batch '{batch_label}' "
+                        f"({trace.get('_source_file')})"
+                    )
+                seen_batch_keys[full_key] = (
+                    batch_label,
+                    str(trace.get("_source_file") or ""),
+                )
+        all_loaded.extend(traces)
+        all_invalid.extend(invalid)
+    return all_loaded, all_invalid, loaded_batches
+
+
+def _extract_reasoning_source_counts(
+    trace: dict[str, Any], rounds: Sequence[dict[str, Any]]
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for round_entry in rounds:
+        src = round_entry.get("reasoning_tokens_source")
+        if src is None or str(src).strip() == "":
+            continue
+        label = str(src).strip()
+        counts[label] = counts.get(label, 0) + 1
+    if not counts:
+        top_sources = trace.get("reasoning_tokens_sources")
+        if isinstance(top_sources, list):
+            for src in top_sources:
+                if src is None or str(src).strip() == "":
+                    continue
+                label = str(src).strip()
+                counts[label] = counts.get(label, 0) + 1
+        elif isinstance(top_sources, str) and top_sources.strip():
+            counts[top_sources.strip()] = max(1, len(rounds))
+    return counts
+
+
+def _extract_sampling_regime(trace: dict[str, Any]) -> str:
+    temp = trace.get("temperature")
+    top_p = trace.get("top_p")
+    max_tokens = trace.get("max_tokens")
+    model = str(trace.get("model") or "").strip()
+    if temp is None and top_p is None:
+        if model == "kimi-k3.1-pro":
+            base = "server-fixed thinking (temp/top_p omitted)"
+        else:
+            base = "server-default (temp/top_p omitted)"
+    else:
+        parts: list[str] = []
+        if _is_finite_number(temp):
+            parts.append(f"T={float(temp):g}")
+        if _is_finite_number(top_p):
+            parts.append(f"top_p={float(top_p):g}")
+        base = ", ".join(parts) if parts else "unknown"
+    if _is_finite_number(max_tokens):
+        return f"{base}, max_tok={int(float(max_tokens))}"
+    return base
+
+
+def _merge_source_counts(dicts: Sequence[dict[str, int]]) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for d in dicts:
+        for k, v in d.items():
+            iv = int(v)
+            if iv > 0:
+                merged[k] = merged.get(k, 0) + iv
+    return dict(sorted(merged.items()))
+
+
+def _summarize_sampling_regimes(regimes: Sequence[str], *, model: str = "") -> str:
+    unique = sorted({str(r).strip() for r in regimes if str(r).strip()})
+    if not unique:
+        return str(_model_meta(model)["sampling_regime"]) if model else "unknown"
+    if len(unique) == 1:
+        return unique[0]
+    if model == "deepseek-flash":
+        return "V0/V1/V2: T=0; V1_rs5: T=0.7, max_tok=12288"
+    return "; ".join(unique)
 
 
 def _normalize_mode_safe(value: Any) -> str:
@@ -969,6 +1324,10 @@ def _extract_run_tokens(trace: dict[str, Any]) -> dict[str, Any]:
     retries = _resolve_token_field(
         trace, "total_infra_retries", "infra_retries", rounds
     )
+    reasoning_source_counts = _extract_reasoning_source_counts(trace, rounds)
+    reasoning_source_label, reasoning_source_exact = _source_label_summary(
+        reasoning_source_counts
+    )
     return {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
@@ -976,6 +1335,12 @@ def _extract_run_tokens(trace: dict[str, Any]) -> dict[str, Any]:
         "total_tokens": total_tokens,
         "total_llm_latency_s": float(latency) if _is_finite_number(latency) else None,
         "total_infra_retries": int(retries) if _is_finite_number(retries) else 0,
+        "reasoning_tokens_source_counts": reasoning_source_counts,
+        "reasoning_tokens_source": reasoning_source_label,
+        "reasoning_tokens_source_is_exact": reasoning_source_exact,
+        "reasoning_tokens_source_is_api_only": _reasoning_source_is_api_only(
+            reasoning_source_counts
+        ),
     }
 
 
@@ -1120,11 +1485,15 @@ def _build_valid_run_info(trace: dict[str, Any]) -> dict[str, Any]:
     regressed = _extract_regressed(trace, rounds)
     tokens = _extract_run_tokens(trace)
     rounds_used = _extract_rounds_used(trace, rounds)
+    source_batch = str(trace.get("_source_batch") or trace.get("source_batch") or "").strip()
+    sampling_regime = _extract_sampling_regime(trace)
 
     return {
         "seed": trace.get("seed"),
         "created_at_utc": trace.get("created_at_utc"),
         "source_file": trace.get("_source_file"),
+        "source_batch": source_batch,
+        "sampling_regime": sampling_regime,
         "best_bucket": best_bucket,
         "last_bucket": last_bucket,
         "best_fqps": float(best_fqps),
@@ -1179,6 +1548,36 @@ def aggregate_experiment_runs(
         "total_tokens": 0,
         "infra_retries": 0,
     }
+
+    # Cross-batch collision guard: never silently merge/overwrite identical
+    # (scenario, model, mode, codegen, seed) keys arriving from two different
+    # named source batches.
+    seen_batch_keys: dict[tuple[str, str, str, str, Any], tuple[str, str]] = {}
+    for trace in trace_list:
+        if not isinstance(trace, dict):
+            continue
+        batch_label = str(
+            trace.get("_source_batch") or trace.get("source_batch") or ""
+        ).strip()
+        if not batch_label:
+            continue
+        seed_key = _seed_match_key(trace.get("seed"))
+        if seed_key is None:
+            continue
+        s_id, model, mode, cg = _cell_key(trace)
+        full_key = (s_id, model, mode, cg, seed_key)
+        prev = seen_batch_keys.get(full_key)
+        if prev is not None and prev[0] != batch_label:
+            raise ValueError(
+                "Cross-batch cell/seed collision detected for "
+                f"({s_id}, {model}, {mode}, {cg}, seed={trace.get('seed')}): "
+                f"batch '{prev[0]}' ({prev[1]}) vs batch '{batch_label}' "
+                f"({trace.get('_source_file')})"
+            )
+        seen_batch_keys[full_key] = (
+            batch_label,
+            str(trace.get("_source_file") or ""),
+        )
 
     groups: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for trace in trace_list:
@@ -1458,6 +1857,23 @@ def aggregate_experiment_runs(
         tokens_missing_runs = max(
             missing_prompt, missing_completion, missing_reasoning, missing_total
         )
+        source_counts = _merge_source_counts(
+            [r["tokens"]["reasoning_tokens_source_counts"] for r in run_infos]
+        )
+        source_label, source_exact = _source_label_summary(source_counts)
+        source_api_only = _reasoning_source_is_api_only(source_counts)
+        source_batches = sorted(
+            {r["source_batch"] for r in run_infos if r.get("source_batch")}
+        )
+        sampling_regime = _summarize_sampling_regimes(
+            [r.get("sampling_regime", "") for r in run_infos], model=model
+        )
+        win_fqps_values = [
+            float(r["best_fqps"]) for r in run_infos if r["best_bucket"] == "SUCCESS"
+        ]
+        win_fqps_median = _median_or_none(win_fqps_values)
+        win_fqps_min = float(min(win_fqps_values)) if win_fqps_values else None
+        win_fqps_max = float(max(win_fqps_values)) if win_fqps_values else None
 
         tokens_payload = {
             "total_prompt_tokens": (
@@ -1520,6 +1936,10 @@ def aggregate_experiment_runs(
                 else None
             ),
             "total_infra_retries": total_infra_retries,
+            "reasoning_tokens_source_counts": source_counts,
+            "reasoning_tokens_source": source_label,
+            "reasoning_tokens_source_is_exact": source_exact,
+            "reasoning_tokens_source_is_api_only": source_api_only,
         }
 
         cells.append(
@@ -1528,6 +1948,13 @@ def aggregate_experiment_runs(
                 "model": model,
                 "mode": mode,
                 "codegen_mode": codegen_mode,
+                "source_batches": source_batches,
+                "is_frontier_batch": bool(
+                    source_batches
+                    and all(b in FRONTIER_BATCH_NAMES for b in source_batches)
+                ),
+                "sampling_regime": sampling_regime,
+                "qps_regime": "exp_v1_omp8",
                 "n_valid": n_valid,
                 "n_runs_total_in_cell": n_runs_total_in_cell,
                 "excluded_infra_error": excluded_infra_error,
@@ -1540,6 +1967,8 @@ def aggregate_experiment_runs(
                 "pass_at_1_ci95": pass_at_1_ci95,
                 "pass_at_3": pass_at_3,
                 "pass_pow_3": pass_pow_3,
+                "any_success_in_cell": bool(k_success >= 1) if n_valid > 0 else None,
+                "all_success_in_cell": bool(k_success == n_valid) if n_valid > 0 else None,
                 "round1_success_count": round1_success_count,
                 "round1_success_rate": round1_success_rate,
                 "final_last_success_count": final_last_success_count,
@@ -1556,6 +1985,9 @@ def aggregate_experiment_runs(
                 "best_fqps_min": best_fqps_min,
                 "best_fqps_max": best_fqps_max,
                 "best_fqps_norm_median": best_fqps_norm_median,
+                "win_fqps_median": win_fqps_median,
+                "win_fqps_min": win_fqps_min,
+                "win_fqps_max": win_fqps_max,
                 "last_fqps_values": last_fqps_values,
                 "last_fqps_median": last_fqps_median,
                 "last_fqps_min": last_fqps_min,
@@ -1713,6 +2145,310 @@ def aggregate_experiment_runs(
         }
         v2_comparisons.append(entry)
 
+    # Scope classification so C-only frontier models (e.g. kimi-k3.1-pro)
+    # never contaminate A+B+C main-matrix denominators or macro comparisons.
+    all_scenarios_present = sorted({c["scenario_id"] for c in cells if c["n_valid"] > 0})
+    models_covering_all: set[str] = set()
+    if all_scenarios_present:
+        scenarios_by_model: dict[str, set[str]] = {}
+        for c in cells:
+            if c["n_valid"] <= 0:
+                continue
+            scenarios_by_model.setdefault(c["model"], set()).add(c["scenario_id"])
+        full_set = set(all_scenarios_present)
+        models_covering_all = {
+            m
+            for m, scens in scenarios_by_model.items()
+            if scens == full_set
+            and not all(
+                c["is_frontier_batch"]
+                for c in cells
+                if c["model"] == m and c["n_valid"] > 0
+            )
+        }
+        if not models_covering_all:
+            models_covering_all = {
+                m for m, scens in scenarios_by_model.items() if scens == full_set
+            }
+    main_matrix_cells = [
+        c
+        for c in cells
+        if c["n_valid"] > 0
+        and c["model"] in models_covering_all
+        and not c["is_frontier_batch"]
+    ]
+    frontier_c_cells = [
+        c for c in cells if c["n_valid"] > 0 and c["is_frontier_batch"]
+    ]
+    scenario_c_cells = [
+        c for c in cells if c["n_valid"] > 0 and c["scenario_id"] == "C"
+    ]
+
+    def _scope_bucket_summary(scope_cells: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        counts = _initialize_outcome_counts()
+        n_valid_scope = 0
+        ex_infra = 0
+        ex_cfg = 0
+        ex_inv = 0
+        for sc in scope_cells:
+            n_valid_scope += int(sc["n_valid"])
+            ex_infra += int(sc["excluded_infra_error"])
+            ex_cfg += int(sc["excluded_config_error"])
+            ex_inv += int(sc["excluded_invalid"])
+            for b in OUTCOME_BUCKETS:
+                counts[b] += int(sc["outcome_bucket_counts"].get(b, 0))
+        n_failed_scope = n_valid_scope - counts["SUCCESS"]
+        return {
+            "n_valid": n_valid_scope,
+            "n_failed": n_failed_scope,
+            "excluded_infra_error": ex_infra,
+            "excluded_config_error": ex_cfg,
+            "excluded_invalid": ex_inv,
+            "counts": counts,
+            "outcome_shares": {
+                b: (float(counts[b] / n_valid_scope) if n_valid_scope > 0 else 0.0)
+                for b in OUTCOME_BUCKETS
+            },
+            "failure_only_shares": {
+                b: (
+                    float(counts[b] / n_failed_scope)
+                    if n_failed_scope > 0 and b in FAILURE_ONLY_BUCKETS
+                    else 0.0
+                )
+                for b in FAILURE_ONLY_BUCKETS
+            },
+        }
+
+    scope_buckets: dict[str, dict[str, Any]] = {
+        "MAIN_ALL": _scope_bucket_summary(main_matrix_cells),
+        "C_ONLY_ALL": _scope_bucket_summary(scenario_c_cells),
+        "FRONTIER_C": _scope_bucket_summary(frontier_c_cells),
+    }
+    for sid in ("A", "B", "C"):
+        scope_buckets[f"MAIN_SCEN_{sid}"] = _scope_bucket_summary(
+            [c for c in main_matrix_cells if c["scenario_id"] == sid]
+        )
+
+    def _pool_runs_stats(
+        pool_cells: Sequence[dict[str, Any]],
+    ) -> dict[str, Any]:
+        pool_runs: list[dict[str, Any]] = []
+        for pc in pool_cells:
+            pk = (pc["scenario_id"], pc["model"], pc["mode"], pc["codegen_mode"])
+            pool_runs.extend(run_infos_by_cell.get(pk, []))
+        n_v = len(pool_runs)
+        k_s = sum(1 for r in pool_runs if r["best_bucket"] == "SUCCESS")
+        r1_s = sum(1 for r in pool_runs if r["first_success_round"] == 1)
+        last_s = sum(1 for r in pool_runs if r["last_bucket"] == "SUCCESS")
+        reg_s = sum(1 for r in pool_runs if r["regressed_after_success"])
+        win_fqps = [float(r["best_fqps"]) for r in pool_runs if r["best_bucket"] == "SUCCESS"]
+        all_fqps = [float(r["best_fqps"]) for r in pool_runs]
+        tot_toks = [r["tokens"]["total_tokens"] for r in pool_runs if r["tokens"]["total_tokens"] is not None]
+        comp_toks = [r["tokens"]["completion_tokens"] for r in pool_runs if r["tokens"]["completion_tokens"] is not None]
+        reas_toks = [r["tokens"]["reasoning_tokens"] for r in pool_runs if r["tokens"]["reasoning_tokens"] is not None]
+        latencies = [float(r["tokens"]["total_llm_latency_s"]) for r in pool_runs if r["tokens"]["total_llm_latency_s"] is not None]
+        src_counts = _merge_source_counts(
+            [r["tokens"]["reasoning_tokens_source_counts"] for r in pool_runs]
+        )
+        src_label, src_exact = _source_label_summary(src_counts)
+        src_api_only = _reasoning_source_is_api_only(src_counts)
+        counts = _initialize_outcome_counts()
+        for r in pool_runs:
+            b = r["best_bucket"]
+            if b in counts:
+                counts[b] += 1
+        n_fail = n_v - k_s
+        ci_lo, ci_hi = wilson_ci(k_s, n_v, z=z) if n_v > 0 else (None, None)
+        sum_comp = sum(comp_toks)
+        sum_reas = sum(reas_toks)
+        sum_tot = sum(tot_toks)
+        return {
+            "n_valid": n_v,
+            "k_success": k_s,
+            "success_count_str": f"{k_s}/{n_v}",
+            "success_rate": float(k_s / n_v) if n_v > 0 else None,
+            "ci95_low": ci_lo,
+            "ci95_high": ci_hi,
+            "round1_success_count": r1_s,
+            "round1_success_rate": float(r1_s / n_v) if n_v > 0 else None,
+            "final_last_success_count": last_s,
+            "final_last_rate": float(last_s / n_v) if n_v > 0 else None,
+            "regressed_count": reg_s,
+            "regression_rate": float(reg_s / n_v) if n_v > 0 else None,
+            "best_fqps_median": _median_or_none(all_fqps),
+            "best_fqps_min": float(min(all_fqps)) if all_fqps else None,
+            "best_fqps_max": float(max(all_fqps)) if all_fqps else None,
+            "win_fqps_median": _median_or_none(win_fqps),
+            "win_fqps_min": float(min(win_fqps)) if win_fqps else None,
+            "win_fqps_max": float(max(win_fqps)) if win_fqps else None,
+            "mean_rounds_used": (
+                float(sum(float(r["rounds_used"]) for r in pool_runs) / n_v)
+                if n_v > 0
+                else None
+            ),
+            "total_tokens": sum_tot if tot_toks else None,
+            "mean_total_tokens": float(sum_tot / len(tot_toks)) if tot_toks else None,
+            "total_completion_tokens": sum_comp if comp_toks else None,
+            "total_reasoning_tokens": sum_reas if reas_toks else None,
+            "mean_reasoning_tokens": (
+                float(sum_reas / len(reas_toks)) if reas_toks else None
+            ),
+            "reasoning_share_of_completion": (
+                float(sum_reas / sum_comp) if sum_comp > 0 and reas_toks else None
+            ),
+            "reasoning_share_of_total": (
+                float(sum_reas / sum_tot) if sum_tot > 0 and reas_toks else None
+            ),
+            "mean_llm_latency_s": (
+                float(sum(latencies) / len(latencies)) if latencies else None
+            ),
+            "reasoning_tokens_source_counts": src_counts,
+            "reasoning_tokens_source": src_label,
+            "reasoning_tokens_source_is_exact": src_exact,
+            "reasoning_tokens_source_is_api_only": src_api_only,
+            "source_batches": sorted(
+                {r["source_batch"] for r in pool_runs if r.get("source_batch")}
+            ),
+            "sampling_regimes": sorted(
+                {r["sampling_regime"] for r in pool_runs if r.get("sampling_regime")}
+            ),
+            "outcome_bucket_counts": counts,
+            "outcome_bucket_shares": {
+                b: (float(counts[b] / n_v) if n_v > 0 else 0.0)
+                for b in OUTCOME_BUCKETS
+            },
+            "n_failed": n_fail,
+            "failure_only_bucket_shares": {
+                b: (
+                    float(counts[b] / n_fail)
+                    if n_fail > 0 and b in FAILURE_ONLY_BUCKETS
+                    else 0.0
+                )
+                for b in FAILURE_ONLY_BUCKETS
+            },
+        }
+
+    # Pivoted main-matrix summary (strictly ALL_MAIN models × mode)
+    main_models = sorted({c["model"] for c in main_matrix_cells}, key=_model_sort_key)
+    main_matrix_summary: list[dict[str, Any]] = []
+    for model in main_models:
+        modes = sorted(
+            {c["mode"] for c in main_matrix_cells if c["model"] == model},
+            key=_mode_sort_key,
+        )
+        meta = _model_meta(model)
+        for mode in modes:
+            mc = [
+                c
+                for c in main_matrix_cells
+                if c["model"] == model and c["mode"] == mode
+            ]
+            pooled = _pool_runs_stats(mc)
+            per_scen = {}
+            for sid in ("A", "B", "C"):
+                sc = [c for c in mc if c["scenario_id"] == sid]
+                per_scen[sid] = _pool_runs_stats(sc) if sc else None
+            per_cg = {}
+            for cg in ("free", "template"):
+                cc = [c for c in mc if c["codegen_mode"] == cg]
+                per_cg[cg] = _pool_runs_stats(cc) if cc else None
+            main_matrix_summary.append(
+                {
+                    "model": model,
+                    "mode": mode,
+                    "scenario_scope": "ALL_MAIN",
+                    "scenarios_included": sorted({c["scenario_id"] for c in mc}),
+                    "sampling_regime": _summarize_sampling_regimes(
+                        pooled["sampling_regimes"], model=model
+                    ),
+                    "total_params": meta["total_params"],
+                    "active_params": meta["active_params"],
+                    "pooled": pooled,
+                    "per_scenario": per_scen,
+                    "per_codegen": per_cg,
+                }
+            )
+
+    # Scenario C 4-tier summary (16 groups = model × mode, plus pooled V2 - V1_rs5 ladder)
+    scen_c_models = sorted({c["model"] for c in scenario_c_cells}, key=_model_sort_key)
+    scenario_c_tier_modes: list[dict[str, Any]] = []
+    scenario_c_ladder: list[dict[str, Any]] = []
+    for model in scen_c_models:
+        meta = _model_meta(model)
+        modes = sorted(
+            {c["mode"] for c in scenario_c_cells if c["model"] == model},
+            key=_mode_sort_key,
+        )
+        mode_map: dict[str, dict[str, Any]] = {}
+        for mode in modes:
+            mc = [
+                c
+                for c in scenario_c_cells
+                if c["model"] == model and c["mode"] == mode
+            ]
+            pooled = _pool_runs_stats(mc)
+            free_cells = [c for c in mc if c["codegen_mode"] == "free"]
+            tmpl_cells = [c for c in mc if c["codegen_mode"] == "template"]
+            entry = {
+                "scenario_id": "C",
+                "scenario_scope": "C_ONLY",
+                "model": model,
+                "mode": mode,
+                "total_params": meta["total_params"],
+                "active_params": meta["active_params"],
+                "total_params_b": meta["total_params_b"],
+                "active_params_b": meta["active_params_b"],
+                "is_frontier": bool(meta["is_frontier"]),
+                "sampling_regime": _summarize_sampling_regimes(
+                    pooled["sampling_regimes"], model=model
+                ),
+                "pooled": pooled,
+                "free": _pool_runs_stats(free_cells) if free_cells else None,
+                "template": _pool_runs_stats(tmpl_cells) if tmpl_cells else None,
+            }
+            scenario_c_tier_modes.append(entry)
+            mode_map[mode] = entry
+
+        v1r5 = mode_map.get("V1_resample5")
+        v2 = mode_map.get("V2")
+        if v1r5 is not None or v2 is not None:
+            k1 = v1r5["pooled"]["k_success"] if v1r5 else None
+            n1 = v1r5["pooled"]["n_valid"] if v1r5 else 0
+            k2 = v2["pooled"]["k_success"] if v2 else None
+            n2 = v2["pooled"]["n_valid"] if v2 else 0
+            delta_k = (k2 - k1) if (k1 is not None and k2 is not None and n1 == n2 and n1 > 0) else None
+            r1 = v1r5["pooled"]["success_rate"] if v1r5 else None
+            r2 = v2["pooled"]["success_rate"] if v2 else None
+            delta_rate = (r2 - r1) if (r1 is not None and r2 is not None) else None
+            scenario_c_ladder.append(
+                {
+                    "scenario_id": "C",
+                    "model": model,
+                    "tier_label": meta["tier_label"],
+                    "compact_label": meta["compact_label"],
+                    "total_params": meta["total_params"],
+                    "active_params": meta["active_params"],
+                    "total_params_b": meta["total_params_b"],
+                    "active_params_b": meta["active_params_b"],
+                    "sampling_regime": meta["sampling_regime"],
+                    "v1_rs5_k": k1,
+                    "v1_rs5_n": n1,
+                    "v1_rs5_rate": r1,
+                    "v1_rs5_ci95_low": v1r5["pooled"]["ci95_low"] if v1r5 else None,
+                    "v1_rs5_ci95_high": v1r5["pooled"]["ci95_high"] if v1r5 else None,
+                    "v2_k": k2,
+                    "v2_n": n2,
+                    "v2_rate": r2,
+                    "v2_ci95_low": v2["pooled"]["ci95_low"] if v2 else None,
+                    "v2_ci95_high": v2["pooled"]["ci95_high"] if v2 else None,
+                    "delta_k": delta_k,
+                    "delta_str": (
+                        f"{delta_k:+d}/{n2}" if delta_k is not None else "n/a"
+                    ),
+                    "delta_rate": delta_rate,
+                }
+            )
+
     # Macro averages of V2 - V1_resample5 over available scenarios
     macro_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for entry in v2_comparisons:
@@ -1721,9 +2457,12 @@ def aggregate_experiment_runs(
         macro_groups.setdefault((entry["model"], entry["codegen_mode"]), []).append(entry)
 
     v2_macro: list[dict[str, Any]] = []
-    for model, codegen_mode in sorted(macro_groups.keys()):
+    for model, codegen_mode in sorted(
+        macro_groups.keys(), key=lambda x: (_model_sort_key(x[0]), x[1])
+    ):
         entries = macro_groups[(model, codegen_mode)]
         scenarios_included = sorted({e["scenario_id"] for e in entries})
+        scope_full = scenarios_included == all_scenarios_present
         macro_deltas: dict[str, float | None] = {}
         delta_counts: dict[str, int] = {}
         for metric in comparison_keys:
@@ -1750,6 +2489,21 @@ def aggregate_experiment_runs(
             "model": model,
             "codegen_mode": codegen_mode,
             "aggregation": "unweighted_scenario_mean",
+            "scenario_scope": "ALL_MAIN" if scope_full else "PARTIAL_SCENARIOS",
+            "comparable_group": (
+                "full_matrix"
+                if scope_full
+                else f"subset_{'_'.join(scenarios_included)}"
+            ),
+            "scope_warning": (
+                None
+                if scope_full
+                else (
+                    f"Partial scenario coverage ({scenarios_included} vs "
+                    f"{all_scenarios_present}); do not compare directly against "
+                    "full-matrix macros."
+                )
+            ),
             "scenarios_included": scenarios_included,
             "n_scenarios_compared": len(scenarios_included),
             "macro_deltas": macro_deltas,
@@ -1773,9 +2527,13 @@ def aggregate_experiment_runs(
         model_groups.setdefault(group_key, []).append(cell)
 
     model_macro_summary: list[dict[str, Any]] = []
-    for model, mode, codegen_mode in sorted(model_groups.keys()):
+    for model, mode, codegen_mode in sorted(
+        model_groups.keys(),
+        key=lambda x: (_model_sort_key(x[0]), _mode_sort_key(x[1]), x[2]),
+    ):
         group_cells = model_groups[(model, mode, codegen_mode)]
         scenarios_included = sorted({c["scenario_id"] for c in group_cells})
+        scope_full = scenarios_included == all_scenarios_present
         macro_pass_at_1 = _mean_or_none([c["pass_at_1"] for c in group_cells])
         macro_pass_at_3 = _mean_or_none(
             [c["pass_at_3"] for c in group_cells if c["pass_at_3"] is not None]
@@ -1799,12 +2557,31 @@ def aggregate_experiment_runs(
                 )
         total_valid_runs_group = int(sum(c["n_valid"] for c in group_cells))
         total_k_success_group = int(sum(c["k_success"] for c in group_cells))
+        src_counts = _merge_source_counts(
+            [c["tokens"]["reasoning_tokens_source_counts"] for c in group_cells]
+        )
+        src_label, src_exact = _source_label_summary(src_counts)
         model_macro_summary.append(
             {
                 "model": model,
                 "mode": mode,
                 "codegen_mode": codegen_mode,
                 "aggregation": "unweighted_scenario_mean",
+                "scenario_scope": "ALL_MAIN" if scope_full else "PARTIAL_SCENARIOS",
+                "comparable_group": (
+                    "full_matrix"
+                    if scope_full
+                    else f"subset_{'_'.join(scenarios_included)}"
+                ),
+                "scope_warning": (
+                    None
+                    if scope_full
+                    else (
+                        f"Partial scenario coverage ({scenarios_included} vs "
+                        f"{all_scenarios_present}); do not compare directly against "
+                        "full-matrix macros."
+                    )
+                ),
                 "scenarios_included": scenarios_included,
                 "n_scenarios": len(scenarios_included),
                 "total_valid_runs": total_valid_runs_group,
@@ -1824,6 +2601,9 @@ def aggregate_experiment_runs(
                 "total_reasoning_tokens": sum(
                     c["tokens"]["total_reasoning_tokens"] or 0 for c in group_cells
                 ),
+                "reasoning_tokens_source_counts": src_counts,
+                "reasoning_tokens_source": src_label,
+                "reasoning_tokens_source_is_exact": src_exact,
                 "outcome_bucket_counts": outcome_counts,
                 "failure_only_bucket_counts": failure_counts,
             }
@@ -1843,11 +2623,21 @@ def aggregate_experiment_runs(
 
     return {
         "schema_version": SCHEMA_VERSION,
+        "all_scenarios_present": all_scenarios_present,
+        "main_matrix_models": main_models,
+        "frontier_only_models": sorted(
+            {c["model"] for c in frontier_c_cells} - set(main_models),
+            key=_model_sort_key,
+        ),
         "exclusion_counts": exclusion_counts,
         "duplicate_seed_warnings": duplicate_seed_warnings,
         "excluded_error_tokens": excluded_error_tokens,
         "invalid_files": invalid_files_safe,
         "cells": cells,
+        "scope_buckets": scope_buckets,
+        "main_matrix_summary": main_matrix_summary,
+        "scenario_c_tier_modes": scenario_c_tier_modes,
+        "scenario_c_ladder": scenario_c_ladder,
         "v2_vs_v1_resample5": v2_comparisons,
         "v2_vs_v1_resample5_macro": v2_macro,
         "model_macro_summary": model_macro_summary,
@@ -1983,32 +2773,63 @@ def _baseline_disclosure(non_llm: dict[str, Any], method_key: str, entry: dict[s
     return text
 
 
+def _fmt_rate_ci(k: int | None, n: int | None, lo: float | None, hi: float | None) -> str:
+    if k is None or n is None or n <= 0:
+        return "n/a"
+    if lo is None or hi is None:
+        return f"{k}/{n} ({100.0 * k / n:.1f}%)"
+    return f"{k}/{n} ({100.0 * k / n:.1f}%, [{100.0 * lo:.1f}, {100.0 * hi:.1f}]%)"
+
+
+def _fmt_kn(stats: dict[str, Any] | None) -> str:
+    if not isinstance(stats, dict) or not stats.get("n_valid"):
+        return "n/a"
+    return f"{stats['k_success']}/{stats['n_valid']}"
+
+
+def _fmt_int_or_na(value: Any) -> str:
+    if not _is_finite_number(value):
+        return "n/a"
+    return f"{int(round(float(value))):,}"
+
+
+def _fmt_float_or_na(value: Any, decimals: int = 1) -> str:
+    if not _is_finite_number(value):
+        return "n/a"
+    return f"{float(value):,.{decimals}f}"
+
+
 def _build_table2_ablation(
     aggregation: dict[str, Any],
     non_llm: dict[str, Any] | None,
 ) -> tuple[str, str]:
+    """Build pivoted Table 2 (non-LLM Phase 1 baselines + exp_v1 main matrix).
+
+    Strictly excludes Scenario-C-only frontier batches (e.g. ``kimi-k3.1-pro``)
+    and splits QPS into two separate regime columns:
+      - ``Phase1DefaultThreadFQPS`` (populated ONLY for non-LLM baseline lookups)
+      - ``ExpV1Omp8FQPSMedian`` (populated ONLY for ``exp_v1`` ``omp_threads=8`` runs)
+    """
     headers = [
         "Kind",
-        "Scenario",
-        "Dataset",
-        "Model",
+        "Group",
         "Mode",
-        "CodegenMode",
-        "Method",
         "NValid",
-        "Bucket",
-        "SuccessCount",
-        "PassAt1",
-        "PassAt3",
-        "PassPow3",
-        "FinalLastPassAt1",
-        "BestFQPSMedian",
-        "BestFQPSNormMedian",
-        "MeanBestFQPS",
-        "MeanBestFQPSNorm",
+        "A_k_n",
+        "B_k_n",
+        "C_k_n",
+        "Free_k_n",
+        "Tmpl_k_n",
+        "SuccessBestSoFar",
+        "Wilson95CI",
+        "Round1PassAt1",
+        "RegressionRate",
+        "Phase1DefaultThreadFQPS",
+        "ExpV1Omp8FQPSMedian",
         "MeanTotalTokens",
         "MeanReasoningTokens",
-        "RegressionRate",
+        "ReasoningSource",
+        "SamplingRegime",
         "Disclosure",
     ]
     rows: list[dict[str, Any]] = []
@@ -2020,12 +2841,6 @@ def _build_table2_ablation(
                 scenario_entry = scenarios.get(scenario_id)
                 if not isinstance(scenario_entry, dict):
                     continue
-                scenario_meta = scenario_entry.get("scenario")
-                dataset = (
-                    str(scenario_meta.get("dataset") or "")
-                    if isinstance(scenario_meta, dict)
-                    else ""
-                )
                 for method_key in _BASELINE_ORDER:
                     method_data = scenario_entry.get(method_key)
                     if not isinstance(method_data, dict):
@@ -2034,50 +2849,51 @@ def _build_table2_ablation(
                     if method_key == "V_rand5":
                         failure_counts = method_data.get("failure_bucket_counts")
                         n_trials = method_data.get("n_trials")
-                        success_count = None
-                        if isinstance(failure_counts, dict) and _is_finite_number(
-                            failure_counts.get("SUCCESS")
-                        ):
-                            success_count = int(float(failure_counts["SUCCESS"]))
-                        success_count_str = (
-                            f"{success_count}/{int(float(n_trials))}"
-                            if success_count is not None
-                            and _is_finite_number(n_trials)
+                        success_count = (
+                            int(float(failure_counts["SUCCESS"]))
+                            if isinstance(failure_counts, dict)
+                            and _is_finite_number(failure_counts.get("SUCCESS"))
                             else None
                         )
-                        pass_at_1 = _finite_or_none(method_data.get("expected_success_rate"))
-                        if pass_at_1 is None and success_count is not None and _is_finite_number(n_trials) and float(n_trials) > 0:
-                            pass_at_1 = float(success_count / float(n_trials))
+                        n_trials_i = int(float(n_trials)) if _is_finite_number(n_trials) else None
+                        rate = _finite_or_none(method_data.get("expected_success_rate"))
+                        if rate is None and success_count is not None and n_trials_i:
+                            rate = float(success_count / n_trials_i)
+                        sc_str = (
+                            f"{success_count}/{n_trials_i} ({rate * 100:.1f}%)"
+                            if success_count is not None and n_trials_i and rate is not None
+                            else "n/a"
+                        )
+                        mean_qps = _finite_or_none(method_data.get("mean_best_feasible_qps"))
+                        extra_mc = (
+                            f" MC mean FQPS={mean_qps:,.1f} (Phase 1 default-thread)."
+                            if mean_qps is not None
+                            else ""
+                        )
                         rows.append(
                             {
                                 "Kind": "non_llm",
-                                "Scenario": scenario_id,
-                                "Dataset": dataset,
-                                "Model": "none",
+                                "Group": f"Scenario {scenario_id}",
                                 "Mode": "V_rand5",
-                                "CodegenMode": "none",
-                                "Method": "V_rand5",
-                                "NValid": int(float(n_trials)) if _is_finite_number(n_trials) else None,
-                                "Bucket": "n/a (Monte Carlo)",
-                                "SuccessCount": success_count_str,
-                                "PassAt1": pass_at_1,
-                                "PassAt3": None,
-                                "PassPow3": None,
-                                "FinalLastPassAt1": None,
-                                "BestFQPSMedian": _finite_or_none(
+                                "NValid": n_trials_i,
+                                "A_k_n": sc_str if scenario_id == "A" else "-",
+                                "B_k_n": sc_str if scenario_id == "B" else "-",
+                                "C_k_n": sc_str if scenario_id == "C" else "-",
+                                "Free_k_n": "-",
+                                "Tmpl_k_n": "-",
+                                "SuccessBestSoFar": sc_str,
+                                "Wilson95CI": "-",
+                                "Round1PassAt1": "-",
+                                "RegressionRate": "-",
+                                "Phase1DefaultThreadFQPS": _finite_or_none(
                                     method_data.get("median_best_feasible_qps")
                                 ),
-                                "BestFQPSNormMedian": None,
-                                "MeanBestFQPS": _finite_or_none(
-                                    method_data.get("mean_best_feasible_qps")
-                                ),
-                                "MeanBestFQPSNorm": _finite_or_none(
-                                    method_data.get("mean_best_feasible_qps_normalized")
-                                ),
+                                "ExpV1Omp8FQPSMedian": None,
                                 "MeanTotalTokens": 0,
                                 "MeanReasoningTokens": 0,
-                                "RegressionRate": None,
-                                "Disclosure": disclosure,
+                                "ReasoningSource": "n/a (0 LLM)",
+                                "SamplingRegime": "MC k=5 over Pareto grid",
+                                "Disclosure": disclosure + extra_mc,
                             }
                         )
                         continue
@@ -2086,106 +2902,136 @@ def _build_table2_ablation(
                         bucket = method_data.get("best_bucket")
                         success = 1 if bucket == "SUCCESS" else 0
                         best_fqps = _finite_or_none(method_data.get("best_feasible_qps"))
-                        best_norm = _finite_or_none(
-                            method_data.get("best_feasible_qps_normalized")
-                        )
                     else:
                         bucket = method_data.get("bucket")
                         success = 1 if bucket == "SUCCESS" else 0
                         best_fqps = _finite_or_none(method_data.get("feasible_qps"))
-                        best_norm = _finite_or_none(
-                            method_data.get("feasible_qps_normalized")
-                        )
-                        if best_fqps is None:
-                            metrics = method_data.get("metrics")
-                            if isinstance(metrics, dict):
-                                best_fqps = _finite_or_none(metrics.get("feasible_qps"))
+                        if best_fqps is None and isinstance(method_data.get("metrics"), dict):
+                            best_fqps = _finite_or_none(method_data["metrics"].get("feasible_qps"))
+                    sc_str = f"{success}/1 ({bucket})"
                     rows.append(
                         {
                             "Kind": "non_llm",
-                            "Scenario": scenario_id,
-                            "Dataset": dataset,
-                            "Model": "none",
+                            "Group": f"Scenario {scenario_id}",
                             "Mode": method_key,
-                            "CodegenMode": "none",
-                            "Method": method_key,
                             "NValid": 1,
-                            "Bucket": bucket,
-                            "SuccessCount": f"{success}/1",
-                            "PassAt1": float(success),
-                            "PassAt3": None,
-                            "PassPow3": None,
-                            "FinalLastPassAt1": None,
-                            "BestFQPSMedian": best_fqps,
-                            "BestFQPSNormMedian": best_norm,
-                            "MeanBestFQPS": None,
-                            "MeanBestFQPSNorm": None,
+                            "A_k_n": sc_str if scenario_id == "A" else "-",
+                            "B_k_n": sc_str if scenario_id == "B" else "-",
+                            "C_k_n": sc_str if scenario_id == "C" else "-",
+                            "Free_k_n": "-",
+                            "Tmpl_k_n": "-",
+                            "SuccessBestSoFar": sc_str,
+                            "Wilson95CI": "-",
+                            "Round1PassAt1": "-",
+                            "RegressionRate": "-",
+                            "Phase1DefaultThreadFQPS": best_fqps,
+                            "ExpV1Omp8FQPSMedian": None,
                             "MeanTotalTokens": 0,
                             "MeanReasoningTokens": 0,
-                            "RegressionRate": None,
+                            "ReasoningSource": "n/a (0 LLM)",
+                            "SamplingRegime": "deterministic lookup",
                             "Disclosure": disclosure,
                         }
                     )
 
     has_llm_runs = bool(aggregation.get("has_llm_runs"))
+    main_summary = aggregation.get("main_matrix_summary", [])
+    frontier_only = aggregation.get("frontier_only_models", [])
     if has_llm_runs:
-        for cell in aggregation.get("cells", []):
-            scenario_id = cell.get("scenario_id", "")
-            scenario_meta = SCENARIOS.get(str(scenario_id))
-            dataset = (
-                str(scenario_meta.get("dataset") or "")
-                if isinstance(scenario_meta, dict)
-                else ""
+        for entry in main_summary:
+            pooled = entry["pooled"]
+            per_scen = entry["per_scenario"]
+            per_cg = entry["per_codegen"]
+            lo = pooled.get("ci95_low")
+            hi = pooled.get("ci95_high")
+            ci_str = (
+                f"[{lo * 100:.1f}%, {hi * 100:.1f}%]"
+                if _is_finite_number(lo) and _is_finite_number(hi)
+                else "n/a"
             )
-            tokens = cell.get("tokens", {})
+            r1_rate = pooled.get("round1_success_rate")
+            r1_str = (
+                f"{pooled['round1_success_count']}/{pooled['n_valid']} ({r1_rate * 100:.1f}%)"
+                if _is_finite_number(r1_rate)
+                else "n/a"
+            )
+            reg_rate = pooled.get("regression_rate")
+            reg_str = (
+                f"{pooled['regressed_count']}/{pooled['n_valid']} ({reg_rate * 100:.1f}%)"
+                if _is_finite_number(reg_rate)
+                else "n/a"
+            )
             rows.append(
                 {
-                    "Kind": "llm",
-                    "Scenario": scenario_id,
-                    "Dataset": dataset,
-                    "Model": cell.get("model"),
-                    "Mode": cell.get("mode"),
-                    "CodegenMode": cell.get("codegen_mode"),
-                    "Method": f"{cell.get('model')}/{cell.get('mode')}/{cell.get('codegen_mode')}",
-                    "NValid": cell.get("n_valid"),
-                    "Bucket": "best-so-far (see failure table)",
-                    "SuccessCount": cell.get("success_count_str"),
-                    "PassAt1": cell.get("pass_at_1"),
-                    "PassAt3": cell.get("pass_at_3"),
-                    "PassPow3": cell.get("pass_pow_3"),
-                    "FinalLastPassAt1": cell.get("final_last_pass_at_1"),
-                    "BestFQPSMedian": cell.get("best_fqps_median"),
-                    "BestFQPSNormMedian": cell.get("best_fqps_norm_median"),
-                    "MeanBestFQPS": None,
-                    "MeanBestFQPSNorm": None,
-                    "MeanTotalTokens": tokens.get("mean_total_tokens"),
-                    "MeanReasoningTokens": tokens.get("mean_reasoning_tokens"),
-                    "RegressionRate": cell.get("regression_rate"),
+                    "Kind": "exp_v1_main",
+                    "Group": f"{entry['model']} ({entry['total_params']}/{entry['active_params']})",
+                    "Mode": entry["mode"],
+                    "NValid": pooled["n_valid"],
+                    "A_k_n": _fmt_kn(per_scen.get("A")),
+                    "B_k_n": _fmt_kn(per_scen.get("B")),
+                    "C_k_n": _fmt_kn(per_scen.get("C")),
+                    "Free_k_n": _fmt_kn(per_cg.get("free")),
+                    "Tmpl_k_n": _fmt_kn(per_cg.get("template")),
+                    "SuccessBestSoFar": (
+                        f"{pooled['k_success']}/{pooled['n_valid']} "
+                        f"({pooled['success_rate'] * 100:.1f}%)"
+                        if _is_finite_number(pooled.get("success_rate"))
+                        else "n/a"
+                    ),
+                    "Wilson95CI": ci_str,
+                    "Round1PassAt1": r1_str,
+                    "RegressionRate": reg_str,
+                    "Phase1DefaultThreadFQPS": None,
+                    "ExpV1Omp8FQPSMedian": pooled.get("best_fqps_median"),
+                    "MeanTotalTokens": (
+                        round(float(pooled["mean_total_tokens"]), 1)
+                        if _is_finite_number(pooled.get("mean_total_tokens"))
+                        else None
+                    ),
+                    "MeanReasoningTokens": (
+                        round(float(pooled["mean_reasoning_tokens"]), 1)
+                        if _is_finite_number(pooled.get("mean_reasoning_tokens"))
+                        else None
+                    ),
+                    "ReasoningSource": pooled.get("reasoning_tokens_source", "unknown"),
+                    "SamplingRegime": entry.get("sampling_regime", "unknown"),
                     "Disclosure": (
-                        "LLM agent cell; final_best best-so-far delivery. "
-                        "INFRA_ERROR / CONFIG_ERROR / invalid traces excluded from denominators."
+                        "Main matrix exp_v1 only (A+B+C, omp_threads=8). "
+                        "SuccessBestSoFar = final_best delivery; Round1PassAt1 = round-1 pass rate."
                     ),
                 }
             )
 
     md_lines = [
-        "# Table 2 — Ablation and Economics (Non-LLM Baselines and LLM Cells)",
+        "# Table 2 — Pivoted Ablation & Economics (Non-LLM Baselines + Main Matrix `exp_v1`)",
         "",
-        "> Non-LLM baselines are zero-LLM-token reference controls over the frozen "
-        "Phase 1 Pareto grid. `V_const` is a constant-policy lookup; `V_rand5` is "
-        "offline Monte Carlo random search over the same candidate grid; `V_rule` "
-        "is explicitly disclosed as a same-source post-hoc expert heuristic upper "
-        "bound, not an independent generalization estimate.",
+        "> **Scope isolation**: Contains **only** non-LLM Phase 1 baselines and the "
+        "3-scenario main matrix (`exp_v1`, 216 valid runs when full). "
+        "Scenario-C-only frontier runs"
+        + (f" ({', '.join(frontier_only)})" if frontier_only else "")
+        + " are **strictly excluded** from Table 2 and reported exclusively in Table 3.",
+        ">",
+        "> **QPS regime separation**: `Phase1DefaultThreadFQPS` comes from frozen "
+        "Phase 1 Pareto lookups (FAISS default multi-threading); "
+        "`ExpV1Omp8FQPSMedian` comes from Phase 3 `bridge_worker.py` (`omp_threads=8`). "
+        "Never compare raw QPS values across these two columns.",
+        ">",
+        "> **Metric definitions**: `SuccessBestSoFar` = `final_best` delivered outcome "
+        "after up to 5 rounds (`best-so-far`); `Round1PassAt1` = true first-round pass rate; "
+        "`RegressionRate` = fraction of runs succeeding in an earlier round then failing later "
+        "(protected by `best-so-far`); `est+exact_empty` = mix of char-ratio-estimated Ollama "
+        "reasoning tokens and exact empty-content completions (`reasoning_tokens == completion_tokens`). "
+        "For `V_rand5`, `Phase1DefaultThreadFQPS` is the median best FeasibleQPS across all 1,000 draws "
+        "(which is >0 in Scene B because `exact`/`ivf_flat` are feasible yet `SUBOPTIMAL_PARAMS`, "
+        "while Monte Carlo means are reported in Disclosure). Per-cell 80-row details live in "
+        "`outputs/reports/supplementary/all_cells_80.csv`.",
         "",
     ]
     if not has_llm_runs:
         md_lines.append(
             "> Note: No valid LLM runs present in this bundle; only non-LLM reference "
-            "baselines are shown. No LLM rows are fabricated."
+            "baselines are shown."
         )
-        md_lines.append("")
-    if not isinstance(non_llm, dict):
-        md_lines.append("> Note: Non-LLM baselines file was not available.")
         md_lines.append("")
     if rows:
         md_lines.append(_markdown_table(headers, rows))
@@ -2197,111 +3043,616 @@ def _build_table2_ablation(
 def _build_table2_failure_buckets(
     aggregation: dict[str, Any],
 ) -> tuple[str, str]:
+    """Build strictly scoped failure-bucket table (NO mixed 240-run GLOBAL row)."""
     headers = [
         "Scope",
+        "Scenario",
+        "Model",
+        "Mode",
+        "NValid",
+        "NFailed",
+        "ExcludedInfra",
+        "ExcludedConfig",
+        "ExcludedInvalid",
+        "SUCCESS",
+        "MEMORY_EXCEEDED",
+        "RECALL_BELOW_TARGET",
+        "SUBOPTIMAL_PARAMS",
+        "SYNTAX_OR_API_ERROR",
+        "SuccessShare",
+        "MemoryShareOfFail",
+        "RecallShareOfFail",
+        "SuboptShareOfFail",
+        "SyntaxShareOfFail",
+    ]
+    rows: list[dict[str, Any]] = []
+    scope_buckets = aggregation.get("scope_buckets", {})
+    exclusion = aggregation.get("exclusion_counts", {})
+
+    def _emit_scope(scope_label: str, scenario_label: str, model_label: str, mode_label: str, data: dict[str, Any]) -> None:
+        if not data or int(data.get("n_valid", 0)) <= 0:
+            return
+        counts = data["counts"]
+        out_sh = data["outcome_shares"]
+        fail_sh = data["failure_only_shares"]
+        rows.append(
+            {
+                "Scope": scope_label,
+                "Scenario": scenario_label,
+                "Model": model_label,
+                "Mode": mode_label,
+                "NValid": int(data["n_valid"]),
+                "NFailed": int(data["n_failed"]),
+                "ExcludedInfra": int(data.get("excluded_infra_error", 0)),
+                "ExcludedConfig": int(data.get("excluded_config_error", 0)),
+                "ExcludedInvalid": int(data.get("excluded_invalid", 0)),
+                "SUCCESS": int(counts.get("SUCCESS", 0)),
+                "MEMORY_EXCEEDED": int(counts.get("MEMORY_EXCEEDED", 0)),
+                "RECALL_BELOW_TARGET": int(counts.get("RECALL_BELOW_TARGET", 0)),
+                "SUBOPTIMAL_PARAMS": int(counts.get("SUBOPTIMAL_PARAMS", 0)),
+                "SYNTAX_OR_API_ERROR": int(counts.get("SYNTAX_OR_API_ERROR", 0)),
+                "SuccessShare": float(out_sh.get("SUCCESS", 0.0)),
+                "MemoryShareOfFail": float(fail_sh.get("MEMORY_EXCEEDED", 0.0)),
+                "RecallShareOfFail": float(fail_sh.get("RECALL_BELOW_TARGET", 0.0)),
+                "SuboptShareOfFail": float(fail_sh.get("SUBOPTIMAL_PARAMS", 0.0)),
+                "SyntaxShareOfFail": float(fail_sh.get("SYNTAX_OR_API_ERROR", 0.0)),
+            }
+        )
+
+    _emit_scope("MAIN_ALL", "A+B+C", "exp_v1 (3 main models)", "ALL", scope_buckets.get("MAIN_ALL", {}))
+    for sid in ("A", "B", "C"):
+        _emit_scope(f"MAIN_SCEN_{sid}", sid, "exp_v1 (3 main models)", "ALL", scope_buckets.get(f"MAIN_SCEN_{sid}", {}))
+    _emit_scope("FRONTIER_C", "C", "exp_v1_frontier_scenC (kimi-k3.1-pro)", "ALL", scope_buckets.get("FRONTIER_C", {}))
+    _emit_scope("C_ONLY_ALL", "C", "all 4 tiers", "ALL", scope_buckets.get("C_ONLY_ALL", {}))
+
+    for entry in aggregation.get("scenario_c_tier_modes", []):
+        pooled = entry["pooled"]
+        counts = pooled["outcome_bucket_counts"]
+        out_sh = pooled["outcome_bucket_shares"]
+        fail_sh = pooled["failure_only_bucket_shares"]
+        rows.append(
+            {
+                "Scope": "SCEN_C_TIER_MODE",
+                "Scenario": "C",
+                "Model": entry["model"],
+                "Mode": entry["mode"],
+                "NValid": int(pooled["n_valid"]),
+                "NFailed": int(pooled["n_failed"]),
+                "ExcludedInfra": 0,
+                "ExcludedConfig": 0,
+                "ExcludedInvalid": 0,
+                "SUCCESS": int(counts.get("SUCCESS", 0)),
+                "MEMORY_EXCEEDED": int(counts.get("MEMORY_EXCEEDED", 0)),
+                "RECALL_BELOW_TARGET": int(counts.get("RECALL_BELOW_TARGET", 0)),
+                "SUBOPTIMAL_PARAMS": int(counts.get("SUBOPTIMAL_PARAMS", 0)),
+                "SYNTAX_OR_API_ERROR": int(counts.get("SYNTAX_OR_API_ERROR", 0)),
+                "SuccessShare": float(out_sh.get("SUCCESS", 0.0)),
+                "MemoryShareOfFail": float(fail_sh.get("MEMORY_EXCEEDED", 0.0)),
+                "RecallShareOfFail": float(fail_sh.get("RECALL_BELOW_TARGET", 0.0)),
+                "SuboptShareOfFail": float(fail_sh.get("SUBOPTIMAL_PARAMS", 0.0)),
+                "SyntaxShareOfFail": float(fail_sh.get("SYNTAX_OR_API_ERROR", 0.0)),
+            }
+        )
+
+    md_lines = [
+        "# Table 2b — Scoped Failure Buckets and Exclusion Accounting",
+        "",
+        "> **No mixed 240-run `GLOBAL` row**: `MAIN_ALL` covers only the balanced "
+        "3-scenario main matrix (`exp_v1`, 216 valid runs). `FRONTIER_C` covers "
+        "only the isolated Scenario C frontier slice (`exp_v1_frontier_scenC`, 24 runs). "
+        "`C_ONLY_ALL` covers all 4 tiers strictly inside Scenario C (96 runs). "
+        "Full per-cell 5-bucket details are exported to "
+        "`outputs/reports/supplementary/failure_buckets_all_cells.csv`.",
+        "",
+        f"Excluded from capability denominators: INFRA_ERROR={exclusion.get('infra_error_runs', 0)}, "
+        f"CONFIG_ERROR={exclusion.get('config_error_runs', 0)}, "
+        f"invalid trace records={exclusion.get('invalid_trace_records', 0)}, "
+        f"invalid JSON files={exclusion.get('invalid_json_files', 0)}, "
+        f"duplicate seeds={exclusion.get('duplicate_seed_runs', 0)}.",
+        "",
+    ]
+    if rows:
+        md_lines.append(_markdown_table(headers, rows))
+    else:
+        md_lines.append("No valid LLM outcome buckets available.")
+    return "\n".join(md_lines) + "\n", _to_csv(headers, rows)
+
+
+def _load_pilot_rows(pilot_paths: Sequence[Path | str]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for raw_p in pilot_paths:
+        p = Path(raw_p)
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        fb = data.get("final_best") if isinstance(data.get("final_best"), dict) else {}
+        metrics = fb.get("metrics") if isinstance(fb.get("metrics"), dict) else {}
+        rounds = _rounds_of(data)
+        src_counts = _extract_reasoning_source_counts(data, rounds)
+        src_label, _ = _source_label_summary(src_counts)
+        model_name = str(data.get("model") or "unknown")
+        pilot_params = (
+            "3B (pilot, n=1)"
+            if "3b" in model_name.lower()
+            else ("7B (pilot, n=1)" if "7b" in model_name.lower() else "non-reasoning pilot (n=1)")
+        )
+        rows.append(
+            {
+                "RowKind": "PILOT_NON_REASONING",
+                "Model": model_name,
+                "ParamsTotalActive": pilot_params,
+                "Mode": str(data.get("mode") or "V2"),
+                "SourceBatch": "pilot_archive",
+                "Pooled_k_n": (
+                    f"{1 if fb.get('bucket') == 'SUCCESS' else 0}/1 "
+                    f"({fb.get('bucket')})"
+                ),
+                "Wilson95CI": "n=1 (pilot only)",
+                "Free_k_n": (
+                    f"{1 if fb.get('bucket') == 'SUCCESS' else 0}/1"
+                    if data.get("codegen_mode") == "free"
+                    else "-"
+                ),
+                "Tmpl_k_n": (
+                    f"{1 if fb.get('bucket') == 'SUCCESS' else 0}/1"
+                    if data.get("codegen_mode") == "template"
+                    else "-"
+                ),
+                "Delta_V2_minus_V1rs5": "-",
+                "Round1PassAt1": (
+                    "1/1" if data.get("first_success_round") == 1 else "0/1"
+                ),
+                "WinFQPSMedian_omp8": (
+                    fb.get("feasible_qps") if fb.get("bucket") == "SUCCESS" else None
+                ),
+                "MeanTotalTokens": data.get("total_tokens"),
+                "MeanReasoningTokens": data.get("total_reasoning_tokens", 0) or 0,
+                "ReasoningSource": "none",
+                "SamplingRegime": _extract_sampling_regime(data),
+                "Notes": (
+                    f"Excluded from all denominators; fam={fb.get('strategy_family')}, "
+                    f"mem={metrics.get('serving_peak_wset_mb')} MB, "
+                    f"R={metrics.get('recall_at_10')}. "
+                    "Confound: strict prose ban + generation gap vs Qwen3."
+                ),
+            }
+        )
+    return rows
+
+
+def _build_table3_scenario_c_frontier(
+    aggregation: dict[str, Any],
+    *,
+    pilot_rows: Sequence[dict[str, Any]] = (),
+) -> tuple[str, str]:
+    """Build Table 3 dedicated strictly to Scenario C (4 tiers + pilot footnote)."""
+    headers = [
+        "RowKind",
+        "Model",
+        "ParamsTotalActive",
+        "Mode",
+        "SourceBatch",
+        "Pooled_k_n",
+        "Wilson95CI",
+        "Free_k_n",
+        "Tmpl_k_n",
+        "Delta_V2_minus_V1rs5",
+        "Round1PassAt1",
+        "WinFQPSMedian_omp8",
+        "MeanTotalTokens",
+        "MeanReasoningTokens",
+        "ReasoningSource",
+        "SamplingRegime",
+        "Notes",
+    ]
+    rows: list[dict[str, Any]] = []
+    ladder_map = {
+        entry["model"]: entry for entry in aggregation.get("scenario_c_ladder", [])
+    }
+
+    for entry in aggregation.get("scenario_c_tier_modes", []):
+        model = entry["model"]
+        mode = entry["mode"]
+        pooled = entry["pooled"]
+        lo = pooled.get("ci95_low")
+        hi = pooled.get("ci95_high")
+        ci_str = (
+            f"[{lo * 100:.1f}%, {hi * 100:.1f}%]"
+            if _is_finite_number(lo) and _is_finite_number(hi)
+            else "n/a"
+        )
+        r1_str = (
+            f"{pooled['round1_success_count']}/{pooled['n_valid']}"
+            if pooled.get("n_valid")
+            else "n/a"
+        )
+        ladder_entry = ladder_map.get(model)
+        delta_str = (
+            ladder_entry["delta_str"]
+            if (mode == "V2" and ladder_entry is not None)
+            else "-"
+        )
+        notes_parts: list[str] = []
+        if entry["is_frontier"]:
+            notes_parts.append("Isolated frontier slice (C only)")
+        if model == "deepseek-flash" and mode in ("V1_resample5", "V2"):
+            notes_parts.append("T differs: V1_rs5=0.7 vs V2=0.0")
+        if model == "kimi-k3.1-pro":
+            notes_parts.append("server-fixed thinking sampling")
+        rows.append(
+            {
+                "RowKind": "FRONTIER_C" if entry["is_frontier"] else "MAIN_C",
+                "Model": model,
+                "ParamsTotalActive": f"{entry['total_params']} / {entry['active_params']}",
+                "Mode": mode,
+                "SourceBatch": "+".join(pooled.get("source_batches", [])) or "-",
+                "Pooled_k_n": (
+                    f"{pooled['k_success']}/{pooled['n_valid']} "
+                    f"({pooled['success_rate'] * 100:.1f}%)"
+                    if _is_finite_number(pooled.get("success_rate"))
+                    else "n/a"
+                ),
+                "Wilson95CI": ci_str,
+                "Free_k_n": _fmt_kn(entry.get("free")),
+                "Tmpl_k_n": _fmt_kn(entry.get("template")),
+                "Delta_V2_minus_V1rs5": delta_str,
+                "Round1PassAt1": r1_str,
+                "WinFQPSMedian_omp8": pooled.get("win_fqps_median"),
+                "MeanTotalTokens": (
+                    round(float(pooled["mean_total_tokens"]), 1)
+                    if _is_finite_number(pooled.get("mean_total_tokens"))
+                    else None
+                ),
+                "MeanReasoningTokens": (
+                    round(float(pooled["mean_reasoning_tokens"]), 1)
+                    if _is_finite_number(pooled.get("mean_reasoning_tokens"))
+                    else None
+                ),
+                "ReasoningSource": pooled.get("reasoning_tokens_source", "unknown"),
+                "SamplingRegime": entry.get("sampling_regime", "unknown"),
+                "Notes": "; ".join(notes_parts),
+            }
+        )
+
+    for p_row in pilot_rows:
+        rows.append(dict(p_row))
+
+    md_lines = [
+        "# Table 3 — Scenario C Four-Tier Frontier Comparison (`enron_30k`, `R>=0.85`, `M<=70.0 MB`)",
+        "",
+        "> **Scope**: Strictly Scenario C (`omp_threads=8`). Combines `exp_v1` Scenario C "
+        "(72 runs across 3 reasoning tiers) with the isolated `exp_v1_frontier_scenC` slice "
+        "(24 runs, `kimi-k3.1-pro`). **Do not describe the 4-tier ladder as a controlled "
+        "monotone scaling law**: vendors, model families, decoding regimes (`qwen3` `T=0.6`, "
+        "`deepseek-flash` `T=0.0/0.7`, `kimi-k3.1-pro` server-fixed), and `n=6` Wilson CIs "
+        "all differ.",
+        ">",
+        "> **Pilot non-reasoning rows (`PILOT_NON_REASONING`, `n=1`)**: Preserved for "
+        "historical motivation only and **excluded from all statistical denominators**. "
+        "`WinFQPSMedian_omp8` reports the median `effective_qps` (`omp_threads=8`) over "
+        "`SUCCESS` runs only (blank when `0` successes).",
+        "",
+    ]
+    if rows:
+        md_lines.append(_markdown_table(headers, rows))
+    else:
+        md_lines.append("No Scenario C LLM runs available.")
+    return "\n".join(md_lines) + "\n", _to_csv(headers, rows)
+
+
+def _export_supplementary_csvs(
+    aggregation: dict[str, Any],
+    non_llm: dict[str, Any] | None,
+    supp_dir: Path,
+) -> dict[str, str]:
+    supp_dir.mkdir(parents=True, exist_ok=True)
+    outputs: dict[str, str] = {}
+
+    # 1. All per-cell granular table (80 cells on frozen data)
+    cell_headers = [
+        "SourceBatch",
+        "Scenario",
+        "Model",
+        "Mode",
+        "CodegenMode",
+        "NValid",
+        "KSuccess",
+        "SuccessRateBestSoFar",
+        "WilsonCI95Low",
+        "WilsonCI95High",
+        "AnySuccessInCell_pass_at_3",
+        "AllSuccessInCell_pass_pow_3",
+        "Round1SuccessCount",
+        "Round1SuccessRate",
+        "FinalLastSuccessRate",
+        "RegressionRate",
+        "QPSRegime",
+        "BestFQPSMedian",
+        "BestFQPSMin",
+        "BestFQPSMax",
+        "WinFQPSMedian",
+        "MeanRoundsUsed",
+        "MeanTotalTokens",
+        "MeanReasoningTokens",
+        "ReasoningShareOfCompletion",
+        "ReasoningShareOfTotal",
+        "ReasoningTokensSource",
+        "ReasoningSourceCounts",
+        "SamplingRegime",
+        "ExcludedInfra",
+        "ExcludedConfig",
+        "ExcludedInvalid",
+        "ExcludedDupSeed",
+    ]
+    cell_rows: list[dict[str, Any]] = []
+    sorted_cells = sorted(
+        aggregation.get("cells", []),
+        key=lambda c: (
+            c.get("scenario_id", ""),
+            _model_sort_key(c.get("model", "")),
+            _mode_sort_key(c.get("mode", "")),
+            c.get("codegen_mode", ""),
+        ),
+    )
+    for c in sorted_cells:
+        tok = c.get("tokens", {})
+        ci = c.get("pass_at_1_ci95", {})
+        cell_rows.append(
+            {
+                "SourceBatch": "+".join(c.get("source_batches", [])) or "",
+                "Scenario": c.get("scenario_id"),
+                "Model": c.get("model"),
+                "Mode": c.get("mode"),
+                "CodegenMode": c.get("codegen_mode"),
+                "NValid": c.get("n_valid"),
+                "KSuccess": c.get("k_success"),
+                "SuccessRateBestSoFar": c.get("pass_at_1"),
+                "WilsonCI95Low": ci.get("low"),
+                "WilsonCI95High": ci.get("high"),
+                "AnySuccessInCell_pass_at_3": c.get("pass_at_3"),
+                "AllSuccessInCell_pass_pow_3": c.get("pass_pow_3"),
+                "Round1SuccessCount": c.get("round1_success_count"),
+                "Round1SuccessRate": c.get("round1_success_rate"),
+                "FinalLastSuccessRate": c.get("final_last_pass_at_1"),
+                "RegressionRate": c.get("regression_rate"),
+                "QPSRegime": c.get("qps_regime", "exp_v1_omp8"),
+                "BestFQPSMedian": c.get("best_fqps_median"),
+                "BestFQPSMin": c.get("best_fqps_min"),
+                "BestFQPSMax": c.get("best_fqps_max"),
+                "WinFQPSMedian": c.get("win_fqps_median"),
+                "MeanRoundsUsed": c.get("mean_rounds_used"),
+                "MeanTotalTokens": tok.get("mean_total_tokens"),
+                "MeanReasoningTokens": tok.get("mean_reasoning_tokens"),
+                "ReasoningShareOfCompletion": tok.get("reasoning_share_of_completion"),
+                "ReasoningShareOfTotal": tok.get("reasoning_share_of_total"),
+                "ReasoningTokensSource": tok.get("reasoning_tokens_source"),
+                "ReasoningSourceCounts": json.dumps(
+                    tok.get("reasoning_tokens_source_counts", {}), ensure_ascii=False
+                ),
+                "SamplingRegime": c.get("sampling_regime"),
+                "ExcludedInfra": c.get("excluded_infra_error"),
+                "ExcludedConfig": c.get("excluded_config_error"),
+                "ExcludedInvalid": c.get("excluded_invalid"),
+                "ExcludedDupSeed": c.get("excluded_duplicate_seed"),
+            }
+        )
+    p_cells = supp_dir / "all_cells_80.csv"
+    _atomic_write_text(p_cells, _to_csv(cell_headers, cell_rows))
+    outputs["supp_all_cells_csv"] = _rel_path(p_cells)
+
+    # 2. All-cell 5-bucket breakdown
+    fb_headers = [
+        "SourceBatch",
         "Scenario",
         "Model",
         "Mode",
         "CodegenMode",
         "NValid",
         "NFailed",
-        "ExcludedInfraError",
-        "ExcludedConfigError",
-        "ExcludedInvalid",
         "Bucket",
         "Count",
         "OutcomeShare",
         "FailureOnlyShare",
     ]
-    rows: list[dict[str, Any]] = []
-    exclusion = aggregation.get("exclusion_counts", {})
-    cells = aggregation.get("cells", [])
-
-    global_bucket_counts = _initialize_outcome_counts()
-    global_valid = 0
-    for cell in cells:
-        global_valid += int(cell.get("n_valid", 0))
-        cell_counts = cell.get("outcome_bucket_counts", {})
-        for bucket in OUTCOME_BUCKETS:
-            global_bucket_counts[bucket] += int(cell_counts.get(bucket, 0))
-    global_success = global_bucket_counts.get("SUCCESS", 0)
-    global_failed = global_valid - global_success
-
-    for bucket in OUTCOME_BUCKETS:
-        count = int(global_bucket_counts[bucket])
-        outcome_share = float(count / global_valid) if global_valid > 0 else 0.0
-        failure_share = (
-            float(count / global_failed)
-            if global_failed > 0 and bucket in FAILURE_ONLY_BUCKETS
-            else 0.0
-        )
-        rows.append(
-            {
-                "Scope": "GLOBAL",
-                "Scenario": "ALL",
-                "Model": "ALL",
-                "Mode": "ALL",
-                "CodegenMode": "ALL",
-                "NValid": global_valid,
-                "NFailed": global_failed,
-                "ExcludedInfraError": exclusion.get("infra_error_runs", 0),
-                "ExcludedConfigError": exclusion.get("config_error_runs", 0),
-                "ExcludedInvalid": exclusion.get("invalid_trace_records", 0),
-                "Bucket": bucket,
-                "Count": count,
-                "OutcomeShare": outcome_share,
-                "FailureOnlyShare": failure_share,
-            }
-        )
-
-    for cell in cells:
-        counts = cell.get("outcome_bucket_counts", {})
-        n_valid = int(cell.get("n_valid", 0))
-        n_failed = int(cell.get("n_failed", 0))
-        for bucket in OUTCOME_BUCKETS:
-            count = int(counts.get(bucket, 0))
-            outcome_share = float(count / n_valid) if n_valid > 0 else 0.0
-            failure_share = (
-                float(count / n_failed)
-                if n_failed > 0 and bucket in FAILURE_ONLY_BUCKETS
-                else 0.0
-            )
-            rows.append(
+    fb_rows: list[dict[str, Any]] = []
+    for c in sorted_cells:
+        counts = c.get("outcome_bucket_counts", {})
+        out_sh = c.get("outcome_bucket_shares", {})
+        fail_sh = c.get("failure_only_bucket_shares", {})
+        for bucket in OUTCOME_ORDER_STACKED:
+            fb_rows.append(
                 {
-                    "Scope": "CELL",
-                    "Scenario": cell.get("scenario_id"),
-                    "Model": cell.get("model"),
-                    "Mode": cell.get("mode"),
-                    "CodegenMode": cell.get("codegen_mode"),
-                    "NValid": n_valid,
-                    "NFailed": n_failed,
-                    "ExcludedInfraError": cell.get("excluded_infra_error", 0),
-                    "ExcludedConfigError": cell.get("excluded_config_error", 0),
-                    "ExcludedInvalid": cell.get("excluded_invalid", 0),
+                    "SourceBatch": "+".join(c.get("source_batches", [])) or "",
+                    "Scenario": c.get("scenario_id"),
+                    "Model": c.get("model"),
+                    "Mode": c.get("mode"),
+                    "CodegenMode": c.get("codegen_mode"),
+                    "NValid": c.get("n_valid"),
+                    "NFailed": c.get("n_failed"),
                     "Bucket": bucket,
-                    "Count": count,
-                    "OutcomeShare": outcome_share,
-                    "FailureOnlyShare": failure_share,
+                    "Count": int(counts.get(bucket, 0)),
+                    "OutcomeShare": float(out_sh.get(bucket, 0.0)),
+                    "FailureOnlyShare": (
+                        float(fail_sh.get(bucket, 0.0))
+                        if bucket in FAILURE_ONLY_BUCKETS
+                        else 0.0
+                    ),
                 }
             )
+    p_fb = supp_dir / "failure_buckets_all_cells.csv"
+    _atomic_write_text(p_fb, _to_csv(fb_headers, fb_rows))
+    outputs["supp_failure_buckets_all_cells_csv"] = _rel_path(p_fb)
 
-    md_lines = [
-        "# Table 2b — Failure Buckets and Exclusion Accounting",
-        "",
-        "> Mutually exclusive outcome buckets are computed over valid runs "
-        "(final_best bucket, best-so-far delivery). `SUCCESS` is shown for "
-        "completeness; failure-only shares are normalized over `n_failed`. "
-        "Excluded runs (`INFRA_ERROR` / `CONFIG_ERROR` / invalid traces / invalid "
-        "JSON files) never enter any capability denominator.",
-        "",
-        f"Excluded from capability denominators: INFRA_ERROR={exclusion.get('infra_error_runs', 0)}, "
-        f"CONFIG_ERROR={exclusion.get('config_error_runs', 0)}, "
-        f"invalid trace records={exclusion.get('invalid_trace_records', 0)}, "
-        f"invalid JSON files={exclusion.get('invalid_json_files', 0)}.",
-        "",
-        _markdown_table(headers, rows),
+    # 3. Scenario C ladder pairs (pooled n=6 + per-codegen n=3)
+    lad_headers = [
+        "Granularity",
+        "Scenario",
+        "Model",
+        "CodegenMode",
+        "TotalParams",
+        "ActiveParams",
+        "V1_rs5_k",
+        "V1_rs5_n",
+        "V1_rs5_rate",
+        "V1_rs5_CI95Low",
+        "V1_rs5_CI95High",
+        "V2_k",
+        "V2_n",
+        "V2_rate",
+        "V2_CI95Low",
+        "V2_CI95High",
+        "Delta_k_n",
+        "DeltaRate",
+        "SamplingRegime",
     ]
-    return "\n".join(md_lines) + "\n", _to_csv(headers, rows)
+    lad_rows: list[dict[str, Any]] = []
+    for entry in aggregation.get("scenario_c_ladder", []):
+        lad_rows.append(
+            {
+                "Granularity": "pooled_free_plus_template",
+                "Scenario": "C",
+                "Model": entry["model"],
+                "CodegenMode": "pooled",
+                "TotalParams": entry["total_params"],
+                "ActiveParams": entry["active_params"],
+                "V1_rs5_k": entry["v1_rs5_k"],
+                "V1_rs5_n": entry["v1_rs5_n"],
+                "V1_rs5_rate": entry["v1_rs5_rate"],
+                "V1_rs5_CI95Low": entry["v1_rs5_ci95_low"],
+                "V1_rs5_CI95High": entry["v1_rs5_ci95_high"],
+                "V2_k": entry["v2_k"],
+                "V2_n": entry["v2_n"],
+                "V2_rate": entry["v2_rate"],
+                "V2_CI95Low": entry["v2_ci95_low"],
+                "V2_CI95High": entry["v2_ci95_high"],
+                "Delta_k_n": entry["delta_str"],
+                "DeltaRate": entry["delta_rate"],
+                "SamplingRegime": entry["sampling_regime"],
+            }
+        )
+    cell_lookup = {
+        (c["scenario_id"], c["model"], c["mode"], c["codegen_mode"]): c
+        for c in aggregation.get("cells", [])
+    }
+    for comp in aggregation.get("v2_vs_v1_resample5", []):
+        if comp.get("scenario_id") != "C":
+            continue
+        m = comp["model"]
+        cg = comp["codegen_mode"]
+        c1 = cell_lookup.get(("C", m, "V1_resample5", cg))
+        c2 = cell_lookup.get(("C", m, "V2", cg))
+        meta = _model_meta(m)
+        k1 = c1["k_success"] if c1 else None
+        n1 = c1["n_valid"] if c1 else 0
+        k2 = c2["k_success"] if c2 else None
+        n2 = c2["n_valid"] if c2 else 0
+        dk = (k2 - k1) if (k1 is not None and k2 is not None and n1 == n2 and n1 > 0) else None
+        lad_rows.append(
+            {
+                "Granularity": "per_codegen",
+                "Scenario": "C",
+                "Model": m,
+                "CodegenMode": cg,
+                "TotalParams": meta["total_params"],
+                "ActiveParams": meta["active_params"],
+                "V1_rs5_k": k1,
+                "V1_rs5_n": n1,
+                "V1_rs5_rate": c1["pass_at_1"] if c1 else None,
+                "V1_rs5_CI95Low": c1["pass_at_1_ci95"]["low"] if c1 else None,
+                "V1_rs5_CI95High": c1["pass_at_1_ci95"]["high"] if c1 else None,
+                "V2_k": k2,
+                "V2_n": n2,
+                "V2_rate": c2["pass_at_1"] if c2 else None,
+                "V2_CI95Low": c2["pass_at_1_ci95"]["low"] if c2 else None,
+                "V2_CI95High": c2["pass_at_1_ci95"]["high"] if c2 else None,
+                "Delta_k_n": f"{dk:+d}/{n2}" if dk is not None else "n/a",
+                "DeltaRate": comp.get("delta_pass_at_1"),
+                "SamplingRegime": meta["sampling_regime"],
+            }
+        )
+    p_lad = supp_dir / "scenario_c_ladder_pairs.csv"
+    _atomic_write_text(p_lad, _to_csv(lad_headers, lad_rows))
+    outputs["supp_scenario_c_ladder_csv"] = _rel_path(p_lad)
+
+    # 4. Non-LLM baselines detail (Phase 1 default-thread regime)
+    nl_headers = [
+        "Scenario",
+        "Method",
+        "QPSRegime",
+        "NTrials",
+        "ExpectedSuccessRate",
+        "TheoreticalHypergeomRate",
+        "Bucket",
+        "MedianOrLookupFQPS",
+        "MeanBestFQPS",
+        "MeanBestFQPSNorm",
+        "Disclosure",
+    ]
+    nl_rows: list[dict[str, Any]] = []
+    if isinstance(non_llm, dict) and isinstance(non_llm.get("scenarios"), dict):
+        for sid in sorted(non_llm["scenarios"].keys()):
+            se = non_llm["scenarios"][sid]
+            for mk in _BASELINE_ORDER:
+                md = se.get(mk)
+                if not isinstance(md, dict):
+                    continue
+                if mk == "V_rand5":
+                    nl_rows.append(
+                        {
+                            "Scenario": sid,
+                            "Method": mk,
+                            "QPSRegime": "phase1_default_threads",
+                            "NTrials": md.get("n_trials"),
+                            "ExpectedSuccessRate": md.get("expected_success_rate"),
+                            "TheoreticalHypergeomRate": md.get("theoretical_success_rate"),
+                            "Bucket": "Monte Carlo",
+                            "MedianOrLookupFQPS": md.get("median_best_feasible_qps"),
+                            "MeanBestFQPS": md.get("mean_best_feasible_qps"),
+                            "MeanBestFQPSNorm": md.get("mean_best_feasible_qps_normalized"),
+                            "Disclosure": _baseline_disclosure(non_llm, mk, md),
+                        }
+                    )
+                elif mk == "V_const":
+                    nl_rows.append(
+                        {
+                            "Scenario": sid,
+                            "Method": mk,
+                            "QPSRegime": "phase1_default_threads",
+                            "NTrials": 1,
+                            "ExpectedSuccessRate": 1.0 if md.get("best_bucket") == "SUCCESS" else 0.0,
+                            "TheoreticalHypergeomRate": None,
+                            "Bucket": md.get("best_bucket"),
+                            "MedianOrLookupFQPS": md.get("best_feasible_qps"),
+                            "MeanBestFQPS": None,
+                            "MeanBestFQPSNorm": md.get("best_feasible_qps_normalized"),
+                            "Disclosure": _baseline_disclosure(non_llm, mk, md),
+                        }
+                    )
+                else:
+                    nl_rows.append(
+                        {
+                            "Scenario": sid,
+                            "Method": mk,
+                            "QPSRegime": "phase1_default_threads",
+                            "NTrials": 1,
+                            "ExpectedSuccessRate": 1.0 if md.get("bucket") == "SUCCESS" else 0.0,
+                            "TheoreticalHypergeomRate": None,
+                            "Bucket": md.get("bucket"),
+                            "MedianOrLookupFQPS": md.get("feasible_qps"),
+                            "MeanBestFQPS": None,
+                            "MeanBestFQPSNorm": md.get("feasible_qps_normalized"),
+                            "Disclosure": _baseline_disclosure(non_llm, mk, md),
+                        }
+                    )
+    p_nl = supp_dir / "non_llm_baselines_detail.csv"
+    _atomic_write_text(p_nl, _to_csv(nl_headers, nl_rows))
+    outputs["supp_non_llm_detail_csv"] = _rel_path(p_nl)
+    return outputs
 
 
 def _pareto_rows(pareto_data: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -2349,6 +3700,12 @@ def _render_fig1(
     out_png: Path,
     dpi: int,
 ) -> tuple[Path, Path | None]:
+    """Fig 1: 2-panel Pareto frontiers (A: 3k QPS-Recall, C: 30k Mem-Recall).
+
+    Sized to exact A4 text width (6.4 in), Okabe-Ito palette, no suptitle,
+    exact legend-matched build-time marker overlay, unobstructed Oracle stars,
+    and SQ8-vs-PQ online-memory inversion callout.
+    """
     rows_3k = _pareto_rows(pareto_3k)
     rows_30k = _pareto_rows(pareto_30k)
     scenario_a = SCENARIOS.get("A", {})
@@ -2359,269 +3716,332 @@ def _render_fig1(
     r_target_c = float(scenario_c.get("r_target", 0.85))
     m_limit_c = float(scenario_c.get("m_limit", 70.0))
 
-    fig, (ax_left, ax_right) = plt.subplots(1, 2, figsize=(13.2, 5.4))
-    try:
-        if rows_3k:
-            feasible_pts: list[dict[str, Any]] = []
-            infeasible_pts: list[dict[str, Any]] = []
-            for row in rows_3k:
-                if row["recall"] is None or row["qps"] is None:
-                    continue
-                is_feasible = (
-                    row["recall"] >= r_target_a
-                    and (row["mem"] is None or row["mem"] <= m_limit_a)
-                    and (row["build"] is None or row["build"] <= b_limit_a)
-                )
-                if is_feasible:
-                    feasible_pts.append(row)
-                else:
-                    infeasible_pts.append(row)
+    with plt.rc_context(_PUB_RC):
+        fig, (ax_left, ax_right) = plt.subplots(
+            1, 2, figsize=(FIG_W_FULL, 3.05), constrained_layout=False
+        )
+        try:
+            # --- Panel (a): enron_3k (Scenario A) ---
+            if rows_3k:
+                feasible_a: list[dict[str, Any]] = []
+                infeasible_build_a: list[dict[str, Any]] = []
+                infeasible_recall_a: list[dict[str, Any]] = []
+                for row in rows_3k:
+                    if row["recall"] is None or row["qps"] is None or row["qps"] <= 0:
+                        continue
+                    ok_r = row["recall"] >= r_target_a
+                    ok_m = row["mem"] is None or row["mem"] <= m_limit_a
+                    ok_b = row["build"] is None or row["build"] <= b_limit_a
+                    if ok_r and ok_m and ok_b:
+                        feasible_a.append(row)
+                    elif not ok_b:
+                        infeasible_build_a.append(row)
+                    else:
+                        infeasible_recall_a.append(row)
 
-            for engine in sorted({r["engine"] for r in rows_3k}):
-                style = ENGINE_STYLE.get(
-                    engine,
-                    {"label": engine, "color": "#64748b", "marker": "o", "zorder": 2},
-                )
-                eng_feasible = [
-                    r for r in feasible_pts if r["engine"] == engine and r["qps"] > 0
-                ]
-                eng_infeasible = [
-                    r for r in infeasible_pts if r["engine"] == engine and r["qps"] > 0
-                ]
-                if eng_feasible:
+                for engine in sorted({r["engine"] for r in rows_3k}):
+                    st = ENGINE_STYLE.get(
+                        engine, {"label": engine, "color": "#64748b", "marker": "o", "zorder": 2}
+                    )
+                    ef = [r for r in feasible_a if r["engine"] == engine]
+                    eb = [r for r in infeasible_build_a if r["engine"] == engine]
+                    er = [r for r in infeasible_recall_a if r["engine"] == engine]
+                    if ef:
+                        ax_left.scatter(
+                            [r["qps"] for r in ef],
+                            [r["recall"] for r in ef],
+                            marker=st["marker"],
+                            c=st["color"],
+                            s=36,
+                            edgecolors="#111827",
+                            linewidths=0.45,
+                            zorder=st["zorder"] + 1,
+                        )
+                    if er:
+                        ax_left.scatter(
+                            [r["qps"] for r in er],
+                            [r["recall"] for r in er],
+                            marker=st["marker"],
+                            facecolors="none",
+                            edgecolors=st["color"],
+                            s=30,
+                            linewidths=0.85,
+                            alpha=0.78,
+                            zorder=st["zorder"] - 0.5,
+                        )
+                    if eb:
+                        ax_left.scatter(
+                            [r["qps"] for r in eb],
+                            [r["recall"] for r in eb],
+                            marker=st["marker"],
+                            facecolors="#e2e8f0",
+                            edgecolors=st["color"],
+                            s=36,
+                            linewidths=0.9,
+                            zorder=st["zorder"],
+                        )
+                        ax_left.scatter(
+                            [r["qps"] for r in eb],
+                            [r["recall"] for r in eb],
+                            marker="x",
+                            c="#334155",
+                            s=15,
+                            linewidths=0.8,
+                            zorder=st["zorder"] + 0.2,
+                        )
+
+                if feasible_a:
+                    oracle_a = max(feasible_a, key=lambda r: float(r["qps"]))
+                    eng_name = str(oracle_a["engine"])
                     ax_left.scatter(
-                        [r["qps"] for r in eng_feasible],
-                        [r["recall"] for r in eng_feasible],
-                        marker=style["marker"],
-                        c=style["color"],
-                        s=54,
+                        [oracle_a["qps"]],
+                        [oracle_a["recall"]],
+                        marker="*",
+                        s=105,
+                        c="#F0E442",
                         edgecolors="#111827",
-                        linewidths=0.5,
-                        zorder=style["zorder"],
+                        linewidths=0.65,
+                        zorder=10,
                     )
-                if eng_infeasible:
-                    ax_left.scatter(
-                        [r["qps"] for r in eng_infeasible],
-                        [r["recall"] for r in eng_infeasible],
-                        marker=style["marker"],
-                        facecolors="none",
-                        edgecolors=style["color"],
-                        s=54,
-                        linewidths=1.0,
-                        alpha=0.6,
-                        zorder=style["zorder"],
+                    ax_left.annotate(
+                        f"Oracle A\n({eng_name})",
+                        (oracle_a["qps"], oracle_a["recall"]),
+                        xytext=(13500.0, 0.89),
+                        textcoords="data",
+                        ha="center",
+                        va="center",
+                        fontsize=6.7,
+                        fontweight="bold",
+                        color="#111827",
+                        bbox={"facecolor": "white", "alpha": 0.92, "edgecolor": "#cbd5e1", "lw": 0.5, "pad": 1.0},
+                        arrowprops={"arrowstyle": "->", "color": "#111827", "lw": 0.75, "shrinkB": 5},
+                        zorder=11,
                     )
 
-            positive_qps = [r["qps"] for r in rows_3k if r["qps"] is not None and r["qps"] > 0]
-            if positive_qps and min(positive_qps) > 0:
                 ax_left.set_xscale("log")
+                ax_left.set_ylim(0.38, 1.06)
+                ax_left.axhline(r_target_a, color="#475569", linestyle="--", linewidth=0.9, zorder=1)
+                ax_left.text(
+                    0.99,
+                    r_target_a + 0.014,
+                    f"R ≥ {r_target_a:.2f}",
+                    transform=ax_left.get_yaxis_transform(),
+                    ha="right",
+                    va="bottom",
+                    fontsize=7.0,
+                    color="#334155",
+                    bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none", "pad": 0.6},
+                    zorder=8,
+                )
                 ax_left.set_xlabel("Effective QPS (log scale)")
+                ax_left.set_ylabel("Recall@10")
+                ax_left.set_title(
+                    f"(a) enron_3k (Scene A: T_build ≤ {b_limit_a:.2f} s)",
+                    loc="left",
+                    pad=5,
+                )
+                ax_left.grid(True, linestyle=":", alpha=0.35, linewidth=0.6)
             else:
-                ax_left.set_xlabel("Effective QPS")
-            ax_left.axhline(r_target_a, color="#64748b", linestyle="--", linewidth=1.0)
-            ax_left.text(
-                0.01,
-                r_target_a,
-                f" R_target = {r_target_a:.2f}",
-                transform=ax_left.get_yaxis_transform(),
-                va="bottom",
-                fontsize=8,
-                color="#475569",
-            )
-            ax_left.set_ylabel("Recall@10")
-            ax_left.set_title(
-                f"enron_3k (Scene A): R_target={r_target_a:.2f}, "
-                f"B_limit={b_limit_a:.2f}s, M_limit={m_limit_a:.0f} MB"
-            )
-            ax_left.grid(True, linestyle=":", alpha=0.35)
-            engine_handles = []
-            present_engines = sorted({r["engine"] for r in rows_3k})
-            for engine in present_engines:
-                style = ENGINE_STYLE.get(
-                    engine,
-                    {"label": engine, "color": "#64748b", "marker": "o"},
-                )
-                engine_handles.append(
-                    Line2D(
-                        [0],
-                        [0],
-                        marker=style["marker"],
-                        color="w",
-                        markerfacecolor=style["color"],
-                        markeredgecolor="#111827",
-                        markersize=7,
-                        label=style["label"],
+                ax_left.text(0.5, 0.5, "No enron_3k Pareto data", ha="center", va="center")
+                ax_left.set_axis_off()
+
+            # --- Panel (b): enron_30k (Scenario C) ---
+            if rows_30k:
+                feasible_c: list[dict[str, Any]] = []
+                for engine in sorted({r["engine"] for r in rows_30k}):
+                    st = ENGINE_STYLE.get(
+                        engine, {"label": engine, "color": "#64748b", "marker": "o", "zorder": 2}
                     )
-                )
-            engine_handles.extend(
-                [
-                    Line2D(
-                        [0],
-                        [0],
-                        marker="o",
-                        color="w",
-                        markerfacecolor="#1d4ed8",
-                        markeredgecolor="#111827",
-                        markersize=7,
-                        label="Feasible",
-                    ),
-                    Line2D(
-                        [0],
-                        [0],
-                        marker="o",
-                        color="w",
-                        markerfacecolor="none",
-                        markeredgecolor="#6b7280",
-                        markersize=7,
-                        label="Infeasible",
-                    ),
-                ]
-            )
-            ax_left.legend(
-                handles=engine_handles,
-                loc="lower right",
-                fontsize=7,
-                frameon=False,
-                ncol=2,
-            )
-        else:
-            ax_left.text(
-                0.5,
-                0.5,
-                "No valid enron_3k Pareto rows",
-                ha="center",
-                va="center",
-                transform=ax_left.transAxes,
-            )
-            ax_left.set_axis_off()
+                    eng_rows = [
+                        r
+                        for r in rows_30k
+                        if r["engine"] == engine and r["mem"] is not None and r["recall"] is not None
+                    ]
+                    if not eng_rows:
+                        continue
+                    ef = [r for r in eng_rows if r["recall"] >= r_target_c and r["mem"] <= m_limit_c]
+                    ei = [r for r in eng_rows if not (r["recall"] >= r_target_c and r["mem"] <= m_limit_c)]
+                    feasible_c.extend(ef)
+                    if ef:
+                        ax_right.scatter(
+                            [r["mem"] for r in ef],
+                            [r["recall"] for r in ef],
+                            marker=st["marker"],
+                            c=st["color"],
+                            s=36,
+                            edgecolors="#111827",
+                            linewidths=0.45,
+                            zorder=st["zorder"],
+                        )
+                    if ei:
+                        ax_right.scatter(
+                            [r["mem"] for r in ei],
+                            [r["recall"] for r in ei],
+                            marker=st["marker"],
+                            facecolors="none",
+                            edgecolors=st["color"],
+                            s=30,
+                            linewidths=0.85,
+                            alpha=0.76,
+                            zorder=st["zorder"] - 0.5,
+                        )
 
-        if rows_30k:
-            for engine in sorted({r["engine"] for r in rows_30k}):
-                style = ENGINE_STYLE.get(
-                    engine,
-                    {"label": engine, "color": "#64748b", "marker": "o", "zorder": 2},
-                )
-                eng_rows = [
-                    r
-                    for r in rows_30k
-                    if r["engine"] == engine and r["mem"] is not None and r["recall"] is not None
-                ]
-                if not eng_rows:
-                    continue
-                ax_right.scatter(
-                    [r["mem"] for r in eng_rows],
-                    [r["recall"] for r in eng_rows],
-                    marker=style["marker"],
-                    c=style["color"],
-                    s=54,
-                    edgecolors="#111827",
-                    linewidths=0.4,
-                    zorder=style["zorder"],
-                    label=style["label"],
-                )
+                x_vals = [r["mem"] for r in rows_30k if r["mem"] is not None]
+                x_min = min(x_vals, default=55.0)
+                x_max = max(x_vals, default=108.0)
+                x_lo = max(52.5, x_min - 7.5)
+                x_hi = max(x_max, m_limit_c) + 3.5
+                y_lo, y_hi = 0.25, 1.06
+                ax_right.set_xlim(x_lo, x_hi)
+                ax_right.set_ylim(y_lo, y_hi)
 
-            x_min = min(
-                [r["mem"] for r in rows_30k if r["mem"] is not None],
-                default=0.0,
-            )
-            x_max = max(
-                [r["mem"] for r in rows_30k if r["mem"] is not None],
-                default=max(m_limit_c, 1.0),
-            )
-            y_min = min(
-                [r["recall"] for r in rows_30k if r["recall"] is not None],
-                default=0.0,
-            )
-            y_max = max(
-                [r["recall"] for r in rows_30k if r["recall"] is not None],
-                default=1.0,
-            )
-            pad_x = max(0.5, (x_max - x_min) * 0.05)
-            pad_y = max(0.005, (y_max - y_min) * 0.08)
-            ax_right.set_xlim(max(0.0, x_min - pad_x), max(x_max, m_limit_c) + pad_x)
-            ax_right.set_ylim(max(0.0, y_min - pad_y), min(1.02, max(y_max, r_target_c) + pad_y))
-            left_bound = max(0.0, x_min - pad_x)
-            top_bound = min(1.02, max(y_max, r_target_c) + pad_y)
-            if m_limit_c > left_bound:
                 ax_right.fill_between(
-                    [left_bound, m_limit_c],
+                    [x_lo, m_limit_c],
                     r_target_c,
-                    top_bound,
-                    color="#10b981",
+                    y_hi,
+                    color="#009E73",
                     alpha=0.10,
                     zorder=0,
-                    label="Feasible zone",
                 )
-            ax_right.axvline(m_limit_c, color="#dc2626", linestyle="--", linewidth=1.2)
-            ax_right.text(
-                m_limit_c,
-                0.01,
-                f" M_limit={m_limit_c:.1f} MB",
-                transform=ax_right.get_xaxis_transform(),
-                fontsize=8,
-                color="#991b1b",
-                va="bottom",
-            )
-            ax_right.axhline(r_target_c, color="#2563eb", linestyle="--", linewidth=1.2)
-            ax_right.text(
-                0.01,
-                r_target_c,
-                f" R_target={r_target_c:.2f}",
-                transform=ax_right.get_yaxis_transform(),
-                fontsize=8,
-                color="#1e3a8a",
-                va="bottom",
-            )
+                ax_right.axvline(m_limit_c, color="#D55E00", linestyle="--", linewidth=1.0, zorder=1)
+                ax_right.axhline(r_target_c, color="#475569", linestyle="--", linewidth=0.9, zorder=1)
 
-            feasible_sq8 = [
-                r
-                for r in rows_30k
-                if r["engine"] == "ivf_sq8"
-                and r["recall"] is not None
-                and r["mem"] is not None
-                and r["recall"] >= r_target_c
-                and r["mem"] <= m_limit_c
-            ]
-            if feasible_sq8:
-                best_sq8 = max(
-                    feasible_sq8,
-                    key=lambda r: (r["qps"] if r["qps"] is not None else 0.0),
+                ax_right.text(
+                    m_limit_c + 1.0,
+                    0.29,
+                    f"M ≤ {m_limit_c:.0f} MB",
+                    fontsize=7.0,
+                    color="#9A3412",
+                    ha="left",
+                    va="bottom",
+                    bbox={"facecolor": "white", "alpha": 0.90, "edgecolor": "none", "pad": 0.8},
+                    zorder=8,
                 )
-                ax_right.annotate(
-                    "ivf_sq8\nfeasible",
-                    (best_sq8["mem"], best_sq8["recall"]),
-                    xytext=(8, -18),
-                    textcoords="offset points",
-                    fontsize=7,
-                    color="#065f46",
-                    arrowprops={"arrowstyle": "->", "color": "#065f46", "lw": 0.8},
+                ax_right.text(
+                    x_lo + 0.9,
+                    r_target_c + 0.024,
+                    f"R ≥ {r_target_c:.2f}",
+                    ha="left",
+                    va="bottom",
+                    fontsize=7.0,
+                    color="#334155",
+                    bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none", "pad": 0.6},
                     zorder=8,
                 )
 
-            ax_right.set_xlabel("Serving Peak Memory (MB)")
-            ax_right.set_ylabel("Recall@10")
-            ax_right.set_title(
-                f"enron_30k (Scene C): R_target={r_target_c:.2f}, "
-                f"M_limit={m_limit_c:.1f} MB"
-            )
-            ax_right.grid(True, linestyle=":", alpha=0.35)
-            ax_right.legend(loc="best", fontsize=7, frameon=False, ncol=2)
-        else:
-            ax_right.text(
-                0.5,
-                0.5,
-                "No valid enron_30k Pareto rows",
-                ha="center",
-                va="center",
-                transform=ax_right.transAxes,
-            )
-            ax_right.set_axis_off()
+                if feasible_c:
+                    oracle_c = max(feasible_c, key=lambda r: float(r["qps"] or 0.0))
+                    ax_right.scatter(
+                        [oracle_c["mem"]],
+                        [oracle_c["recall"]],
+                        marker="*",
+                        s=108,
+                        c="#F0E442",
+                        edgecolors="#111827",
+                        linewidths=0.65,
+                        zorder=10,
+                    )
+                    ax_right.annotate(
+                        "Oracle C\n(ivf_sq8)",
+                        (oracle_c["mem"], oracle_c["recall"]),
+                        xytext=(x_lo + 0.8, 0.72),
+                        textcoords="data",
+                        ha="left",
+                        va="center",
+                        fontsize=6.6,
+                        fontweight="bold",
+                        color="#065F46",
+                        bbox={"facecolor": "white", "alpha": 0.92, "edgecolor": "#009E73", "lw": 0.5, "pad": 0.9},
+                        arrowprops={"arrowstyle": "->", "color": "#065F46", "lw": 0.75, "shrinkB": 5},
+                        zorder=11,
+                    )
 
-        fig.suptitle("Fig. 1 — Channel 1 Pareto Frontiers (Semantic ANN)", fontsize=13)
-        fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
-        return _save_figure(fig, out_png, dpi=dpi, also_pdf=True)
-    finally:
-        plt.close(fig)
+                pq128_pts = [
+                    r
+                    for r in rows_30k
+                    if r["engine"] == "ivf_pq"
+                    and r.get("params", {}).get("m") == 128
+                    and r["recall"] is not None
+                    and r["recall"] >= 0.82
+                    and r["mem"] is not None
+                ]
+                if pq128_pts:
+                    pq_anchor = min(pq128_pts, key=lambda r: abs(float(r["mem"]) - 82.2))
+                    ax_right.annotate(
+                        "ivf_pq (m=128): 74–84 MB\n(>70 MB, lower R than SQ8)",
+                        (pq_anchor["mem"], pq_anchor["recall"]),
+                        xytext=(84.5, 0.50),
+                        textcoords="data",
+                        ha="center",
+                        va="center",
+                        fontsize=6.4,
+                        color="#9A3412",
+                        bbox={"facecolor": "white", "alpha": 0.94, "edgecolor": "#D55E00", "lw": 0.5, "pad": 1.0},
+                        arrowprops={"arrowstyle": "->", "color": "#D55E00", "lw": 0.75, "shrinkA": 2, "shrinkB": 4},
+                        zorder=11,
+                    )
+
+                ax_right.set_xlabel("Serving Peak Memory (MB)")
+                ax_right.set_ylabel("Recall@10")
+                ax_right.set_title(
+                    f"(b) enron_30k (Scene C: M ≤ {m_limit_c:.0f} MB)",
+                    loc="left",
+                    pad=5,
+                )
+                ax_right.grid(True, linestyle=":", alpha=0.35, linewidth=0.6)
+            else:
+                ax_right.text(0.5, 0.5, "No enron_30k Pareto data", ha="center", va="center")
+                ax_right.set_axis_off()
+
+            build_fail_glyph = (
+                Line2D([0], [0], marker="o", color="none", markerfacecolor="#e2e8f0",
+                       markeredgecolor="#475569", markeredgewidth=0.9, markersize=5.6),
+                Line2D([0], [0], marker="x", color="none", markeredgecolor="#334155",
+                       markeredgewidth=0.9, markersize=3.5),
+            )
+            legend_handles: list[Any] = []
+            legend_labels: list[str] = []
+            for eng in ("exact", "hnsw", "ivf_flat", "ivf_pq", "ivf_sq8"):
+                st = ENGINE_STYLE[eng]
+                legend_handles.append(
+                    Line2D(
+                        [0], [0], marker=st["marker"], color="none",
+                        markerfacecolor=st["color"], markeredgecolor="#111827",
+                        markeredgewidth=0.45, markersize=5.6,
+                    )
+                )
+                legend_labels.append(st["label"])
+            legend_handles.extend(
+                [
+                    Line2D([0], [0], marker="o", color="none", markerfacecolor="#475569",
+                           markeredgecolor="#111827", markersize=5.3),
+                    Line2D([0], [0], marker="o", color="none", markerfacecolor="none",
+                           markeredgecolor="#475569", markeredgewidth=0.9, markersize=5.3),
+                    build_fail_glyph,
+                    Line2D([0], [0], marker="*", color="none", markerfacecolor="#F0E442",
+                           markeredgecolor="#111827", markeredgewidth=0.6, markersize=8.5),
+                ]
+            )
+            legend_labels.extend(
+                ["Feasible", "Infeasible (R/M)", "T_build > 0.10 s (A)", "Oracle (max QPS)"]
+            )
+
+            fig.subplots_adjust(left=0.08, right=0.99, top=0.90, bottom=0.28, wspace=0.24)
+            fig.legend(
+                handles=legend_handles,
+                labels=legend_labels,
+                handler_map={tuple: HandlerTuple(ndivide=1)},
+                loc="lower center",
+                bbox_to_anchor=(0.52, 0.012),
+                ncol=5,
+                frameon=False,
+                columnspacing=0.95,
+                handletextpad=0.35,
+                fontsize=6.7,
+            )
+            return _save_figure(fig, out_png, dpi=dpi, also_pdf=True)
+        finally:
+            plt.close(fig)
 
 
 def _non_llm_scenario_rates(non_llm: dict[str, Any] | None) -> dict[str, dict[str, float]]:
@@ -2663,182 +4083,202 @@ def _non_llm_scenario_rates(non_llm: dict[str, Any] | None) -> dict[str, dict[st
     return result
 
 
-def _short_cell_label(cell: dict[str, Any]) -> str:
-    return (
-        f"{cell.get('scenario_id')}:{cell.get('model')}"
-        f"|{cell.get('mode')}|{cell.get('codegen_mode')}"
-    )
-
-
 def _render_fig2(
     aggregation: dict[str, Any],
     non_llm: dict[str, Any] | None,
     out_png: Path,
     dpi: int,
 ) -> tuple[Path, Path | None]:
+    """Fig 2: 3-panel heatmaps (A / B / C) of best-so-far success counts k/3."""
     rates = _non_llm_scenario_rates(non_llm)
-    has_llm_runs = bool(aggregation.get("has_llm_runs"))
-    cells = list(aggregation.get("cells", []))
+    cells = [c for c in aggregation.get("cells", []) if int(c.get("n_valid", 0)) > 0]
+    has_llm_runs = bool(cells)
+    cell_map = {
+        (c["scenario_id"], c["model"], c["mode"], c["codegen_mode"]): c
+        for c in cells
+    }
 
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.9), sharey=True)
-    try:
-        base_colors = {"V_const": "#94a3b8", "V_rand5": "#f59e0b", "V_rule": "#10b981"}
-        for ax, scenario_id in zip(axes, ("A", "B", "C")):
-            positions: list[float] = []
-            tick_labels: list[str] = []
-            baseline_rates = rates.get(scenario_id, {})
-            for name in _BASELINE_ORDER:
-                if name not in baseline_rates:
-                    continue
-                pos = float(len(positions))
-                positions.append(pos)
-                tick_labels.append(name)
-                ax.bar(
-                    pos,
-                    baseline_rates[name],
-                    width=0.55,
-                    color=base_colors.get(name, "#94a3b8"),
-                    alpha=0.75,
-                    edgecolor="#334155",
-                    linewidth=0.4,
-                    label=name,
+    present_models = sorted({c["model"] for c in cells}, key=_model_sort_key)
+    if not present_models:
+        present_models = ["qwen3:4b", "qwen3:8b", "deepseek-flash", "kimi-k3.1-pro"]
+    main_models = [m for m in present_models if not _model_meta(m)["is_frontier"]]
+    frontier_models = [m for m in present_models if _model_meta(m)["is_frontier"]]
+    ordered_models = main_models + frontier_models
+
+    row_defs: list[tuple[str, str, bool]] = []
+    for model in ordered_models:
+        is_fr = bool(_model_meta(model)["is_frontier"])
+        for cg in ("free", "template"):
+            row_defs.append((model, cg, is_fr))
+
+    modes = list(MODE_ORDER)
+    n_rows = len(row_defs)
+    n_cols = len(modes)
+
+    cmap = LinearSegmentedColormap.from_list(
+        "okabe_seq_blue",
+        ["#f1f5f9", "#bae6fd", "#38bdf8", "#0072B2"],
+        N=256,
+    )
+
+    with plt.rc_context(_PUB_RC):
+        fig_h = max(3.35, 1.85 + 0.25 * n_rows)
+        fig, axes = plt.subplots(1, 3, figsize=(FIG_W_FULL, fig_h), sharey=True)
+        try:
+            divider_y = (2 * len(main_models) - 0.5) if (main_models and frontier_models) else None
+            for ax_idx, (ax, sid) in enumerate(zip(axes, ("A", "B", "C"))):
+                mat = np.full((n_rows, n_cols), np.nan, dtype=np.float64)
+                for r_i, (model, cg, _is_fr) in enumerate(row_defs):
+                    for c_i, mode in enumerate(modes):
+                        cell = cell_map.get((sid, model, mode, cg))
+                        if cell is not None and cell.get("pass_at_1") is not None:
+                            mat[r_i, c_i] = float(cell["pass_at_1"])
+
+                ax.set_facecolor("#f8fafc")
+                im = ax.imshow(
+                    np.ma.masked_invalid(mat),
+                    cmap=cmap,
+                    vmin=0.0,
+                    vmax=1.0,
+                    aspect="auto",
+                    interpolation="nearest",
                 )
 
-            scenario_cells = [
-                c
-                for c in cells
-                if c.get("scenario_id") == scenario_id and int(c.get("n_valid", 0)) > 0
-            ]
-            scenario_cells.sort(
-                key=lambda c: (
-                    str(c.get("model", "")),
-                    str(c.get("mode", "")),
-                    str(c.get("codegen_mode", "")),
-                )
-            )
-            llm_offset = float(len(positions)) + (0.9 if positions else 0.0)
-            first_llm_plotted = False
-            for idx, cell in enumerate(scenario_cells):
-                pos = llm_offset + float(idx)
-                positions.append(pos)
-                tick_labels.append(_short_cell_label(cell))
-                p1 = cell.get("pass_at_1")
-                if p1 is not None and _is_finite_number(p1):
-                    p1_f = float(p1)
-                    ax.bar(
-                        pos,
-                        p1_f,
-                        width=0.55,
-                        color="#3b82f6",
-                        alpha=0.30,
-                        edgecolor="#1d4ed8",
-                        linewidth=0.4,
-                        zorder=2,
-                    )
-                    ci = cell.get("pass_at_1_ci95") or {}
-                    lo = ci.get("low")
-                    hi = ci.get("high")
-                    if _is_finite_number(lo) and _is_finite_number(hi):
-                        yerr = [
-                            [max(0.0, p1_f - float(lo))],
-                            [max(0.0, float(hi) - p1_f)],
-                        ]
-                    else:
-                        yerr = None
-                    ax.errorbar(
-                        [pos],
-                        [p1_f],
-                        yerr=yerr,
-                        fmt="o",
-                        color="#1f2937",
-                        ecolor="#111827",
-                        capsize=3,
-                        markersize=6,
+                for r_i, (model, cg, is_fr) in enumerate(row_defs):
+                    for c_i, mode in enumerate(modes):
+                        rect = Rectangle(
+                            (c_i - 0.5, r_i - 0.5),
+                            1.0,
+                            1.0,
+                            fill=False,
+                            edgecolor="white",
+                            linewidth=1.15,
+                            zorder=3,
+                        )
+                        ax.add_patch(rect)
+                        cell = cell_map.get((sid, model, mode, cg))
+                        if cell is None or cell.get("pass_at_1") is None:
+                            na_rect = Rectangle(
+                                (c_i - 0.5, r_i - 0.5),
+                                1.0,
+                                1.0,
+                                facecolor="#f1f5f9",
+                                edgecolor="#cbd5e1",
+                                hatch="///",
+                                linewidth=0.5,
+                                zorder=2,
+                            )
+                            ax.add_patch(na_rect)
+                            na_txt = "N/A" if (is_fr and sid in ("A", "B")) or not has_llm_runs else "—"
+                            ax.text(
+                                c_i,
+                                r_i,
+                                na_txt,
+                                ha="center",
+                                va="center",
+                                fontsize=6.8,
+                                color="#475569",
+                                zorder=4,
+                            )
+                        else:
+                            val = float(cell["pass_at_1"])
+                            label = f"{cell['k_success']}/{cell['n_valid']}"
+                            # High contrast: dark text up to 2/3, white only on deep blue 3/3
+                            txt_color = "white" if val >= 0.85 else "#0f172a"
+                            ax.text(
+                                c_i,
+                                r_i,
+                                label,
+                                ha="center",
+                                va="center",
+                                fontsize=7.4,
+                                fontweight="bold",
+                                color=txt_color,
+                                zorder=4,
+                            )
+
+                if divider_y is not None:
+                    ax.axhline(
+                        divider_y,
+                        color="#1e293b",
+                        linestyle="--",
+                        linewidth=1.25,
                         zorder=5,
-                        label="LLM pass@1 (Wilson 95% CI)" if not first_llm_plotted else None,
-                    )
-                    first_llm_plotted = True
-                p3 = cell.get("pass_at_3")
-                if p3 is not None and _is_finite_number(p3):
-                    ax.scatter(
-                        [pos],
-                        [float(p3)],
-                        marker="^",
-                        s=68,
-                        c="#d97706",
-                        edgecolors="#78350f",
-                        linewidths=0.4,
-                        zorder=6,
-                        label="pass@3" if not any(
-                            h.get_label() == "pass@3" for h in ax.collections
-                        ) else None,
-                    )
-                pow3 = cell.get("pass_pow_3")
-                if pow3 is not None and _is_finite_number(pow3):
-                    ax.scatter(
-                        [pos],
-                        [float(pow3)],
-                        marker="v",
-                        s=68,
-                        c="#dc2626",
-                        edgecolors="#7f1d1d",
-                        linewidths=0.4,
-                        zorder=6,
-                        label="pass^3" if not any(
-                            h.get_label() == "pass^3" for h in ax.collections
-                        ) else None,
                     )
 
-            if not positions:
-                ax.text(
-                    0.5,
-                    0.5,
-                    "No baseline or LLM data available",
-                    ha="center",
-                    va="center",
-                    fontsize=9,
-                    transform=ax.transAxes,
+                ax.set_xticks(np.arange(n_cols))
+                ax.set_xticklabels([MODE_DISPLAY.get(m, m) for m in modes], fontsize=6.6)
+                ax.tick_params(axis="x", length=0, pad=4)
+                ax.tick_params(axis="y", length=0, pad=4)
+                for spine in ax.spines.values():
+                    spine.set_visible(True)
+                    spine.set_color("#cbd5e1")
+                    spine.set_linewidth(0.7)
+
+                sc_meta = SCENARIOS.get(sid, {})
+                ds = sc_meta.get("dataset", "") if isinstance(sc_meta, dict) else ""
+                tag = chr(ord("a") + ax_idx)
+                ax.set_title(
+                    f"({tag}) Scene {sid}" + (f" ({ds.replace('enron_', '')})" if ds else ""),
+                    loc="left",
+                    fontsize=8.0,
+                    pad=5,
                 )
-                ax.set_axis_off()
-            else:
-                ax.set_xticks(positions)
-                ax.set_xticklabels(tick_labels, rotation=35, ha="right", fontsize=6.5)
-                ax.set_ylim(-0.05, 1.12)
-                ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
-                ax.grid(True, axis="y", linestyle=":", alpha=0.35)
-                ax.legend(loc="upper right", fontsize=6.5, frameon=False)
 
-            scenario_meta = SCENARIOS.get(scenario_id, {})
-            dataset = (
-                scenario_meta.get("dataset", "")
-                if isinstance(scenario_meta, dict)
-                else ""
-            )
-            ax.set_title(
-                f"Scenario {scenario_id}" + (f" ({dataset})" if dataset else ""),
-                fontsize=10,
-            )
+                # Compact 2-line non-LLM baseline strip using exact Table 2 names
+                br = rates.get(sid, {})
+                line1 = f"V_const:{'1/1' if br.get('V_const', 0) >= 0.5 else '0/1'}" if "V_const" in br else ""
+                if "V_rand5" in br:
+                    line1 = (line1 + " · " if line1 else "") + f"V_rand5:{br['V_rand5'] * 100:.1f}%"
+                line2 = f"V_rule*:{'1/1' if br['V_rule'] >= 0.5 else '0/1'}" if "V_rule" in br else ""
+                if line1 or line2:
+                    strip_txt = line1 + ("\n" + line2 if line2 else "")
+                    ax.text(
+                        0.5,
+                        -0.12,
+                        strip_txt,
+                        transform=ax.transAxes,
+                        ha="center",
+                        va="top",
+                        fontsize=6.5,
+                        linespacing=1.3,
+                        color="#334155",
+                        bbox={"facecolor": "#f8fafc", "edgecolor": "#cbd5e1", "lw": 0.5, "pad": 1.8},
+                    )
 
-        axes[0].set_ylabel("Pass / Success Rate")
-        if has_llm_runs:
-            fig.suptitle("Fig. 2 — Ablation Pass Rates Across Scenarios", fontsize=13)
-            fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
-        else:
-            fig.suptitle("Fig. 2 — Ablation Pass Rates (Non-LLM Baselines Preview)", fontsize=13)
+            y_labels = []
+            for model, cg, is_fr in row_defs:
+                cg_s = "free" if cg == "free" else "tmpl"
+                prefix = "† " if is_fr else ""
+                y_labels.append(f"{prefix}{model} | {cg_s}")
+            axes[0].set_yticks(np.arange(n_rows))
+            axes[0].set_yticklabels(y_labels, fontsize=6.9)
+
+            fig.subplots_adjust(left=0.25, right=0.875, top=0.91, bottom=0.255, wspace=0.095)
+            cax = fig.add_axes([0.895, 0.285, 0.017, 0.59])
+            cbar = fig.colorbar(im, cax=cax)
+            cbar.set_ticks([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0])
+            cbar.set_ticklabels(["0/3", "1/3", "2/3", "3/3"])
+            cbar.set_label("Success (best-so-far)", fontsize=7.0, labelpad=6)
+            cbar.ax.tick_params(labelsize=6.8)
+            cbar.outline.set_linewidth(0.6)
+
+            note_line1 = "Cell values = best-so-far success (not round-1 pass@1)  ·  free = code, tmpl = JSON route"
+            note_line2 = "† frontier C-only (N/A in A/B)  ·  *V_rule = post-hoc upper bound (Phase 1 baselines below panels)"
             fig.text(
-                0.5,
-                0.005,
-                "No LLM runs present yet — non-LLM baselines preview",
+                0.56,
+                0.016,
+                note_line1 + ("\n" + note_line2 if frontier_models else ""),
                 ha="center",
                 va="bottom",
-                fontsize=10,
-                style="italic",
+                fontsize=6.6,
+                linespacing=1.35,
                 color="#475569",
+                style="italic",
             )
-            fig.tight_layout(rect=(0.0, 0.04, 1.0, 0.94))
-        return _save_figure(fig, out_png, dpi=dpi, also_pdf=True)
-    finally:
-        plt.close(fig)
+            return _save_figure(fig, out_png, dpi=dpi, also_pdf=True)
+        finally:
+            plt.close(fig)
 
 
 def _render_fig3(
@@ -2847,235 +4287,886 @@ def _render_fig3(
     out_png: Path,
     dpi: int,
 ) -> tuple[Path, Path | None]:
-    has_llm_runs = bool(aggregation.get("has_llm_runs"))
-    cells = list(aggregation.get("cells", []))
-    cells_valid = [c for c in cells if int(c.get("n_valid", 0)) > 0]
+    """Fig 3: Scenario C only (16 groups = 4 model tiers × 4 modes).
 
-    fig, (ax_left, ax_right) = plt.subplots(1, 2, figsize=(13.6, 5.2))
-    try:
-        if has_llm_runs and cells_valid:
-            x = np.arange(len(cells_valid), dtype=np.float64)
-            bottoms = np.zeros(len(cells_valid), dtype=np.float64)
-            for bucket in OUTCOME_BUCKETS:
-                shares = np.array(
-                    [
-                        float(c.get("outcome_bucket_shares", {}).get(bucket, 0.0))
-                        for c in cells_valid
-                    ],
-                    dtype=np.float64,
-                )
-                ax_left.bar(
-                    x,
-                    shares,
-                    bottom=bottoms,
-                    width=0.65,
-                    color=OUTCOME_COLORS.get(bucket, "#64748b"),
-                    edgecolor="white",
-                    linewidth=0.35,
-                    label=bucket,
-                )
-                bottoms += shares
-            ax_left.set_xticks(x)
-            ax_left.set_xticklabels(
-                [_short_cell_label(c) for c in cells_valid],
-                rotation=30,
-                ha="right",
-                fontsize=6.5,
-            )
-            ax_left.set_ylim(0.0, 1.0)
-            ax_left.set_ylabel("Share of valid runs")
-            ax_left.set_title("Outcome Bucket Distribution by LLM Cell")
-            ax_left.grid(True, axis="y", linestyle=":", alpha=0.35)
-            ax_left.legend(
-                loc="upper left",
-                bbox_to_anchor=(1.01, 1.0),
-                fontsize=6.5,
-                frameon=False,
-            )
+    Left: 16 horizontal 100%-stacked outcome bars (SUCCESS baseline-aligned + hatch).
+    Right: Log-X token economics scatter (color=model, marker=mode, border=api vs
+           estimated reasoning source, arrows connecting V1_rs5 -> V2).
+    """
+    tier_modes = list(aggregation.get("scenario_c_tier_modes", []))
 
-            plotted_points = 0
-            point_entries: list[tuple[float, float, dict[str, Any]]] = []
-            for cell in cells_valid:
-                tokens = cell.get("tokens", {})
-                mean_total = _finite_or_none(tokens.get("mean_total_tokens"))
-                p1 = _finite_or_none(cell.get("pass_at_1"))
-                if mean_total is None or p1 is None:
-                    continue
-                point_entries.append((float(mean_total), float(p1), cell))
-            point_entries.sort(key=lambda item: (item[0], item[1]))
-            x_span = (
-                max(p[0] for p in point_entries) - min(p[0] for p in point_entries)
-                if len(point_entries) >= 2
-                else 1.0
-            )
-            placed: list[tuple[float, float, int]] = []
-            for mean_total, p1, cell in point_entries:
-                tokens = cell.get("tokens", {})
-                share = _finite_or_none(tokens.get("reasoning_share_of_total"))
-                if share is None:
-                    share = _finite_or_none(tokens.get("reasoning_share_of_completion"))
-                ax_right.scatter(
-                    [mean_total],
-                    [p1],
-                    s=70,
-                    c="#dc2626",
-                    edgecolors="#111827",
-                    linewidths=0.5,
-                    zorder=4,
-                )
-                share_text = (
-                    f"reasoning share {share * 100:.1f}%"
-                    if share is not None
-                    else "reasoning share n/a"
-                )
-                near_count = sum(
-                    1
-                    for px, py, _ in placed
-                    if abs(mean_total - px) <= max(x_span * 0.28, 1.0)
-                    and abs(p1 - py) <= 0.12
-                )
-                dx = -6 if (len(point_entries) > 1 and mean_total >= max(p[0] for p in point_entries) * 0.92 and near_count > 0) else 6
-                ha = "right" if dx < 0 else "left"
-                dy = 8 + 20 * near_count if p1 <= 0.85 else -22 - 20 * near_count
-                placed.append((mean_total, p1, near_count))
-                ax_right.annotate(
-                    f"{_short_cell_label(cell)}\n{share_text}",
-                    (mean_total, p1),
-                    xytext=(dx, dy),
-                    textcoords="offset points",
-                    ha=ha,
-                    va="bottom" if dy >= 0 else "top",
-                    fontsize=6,
-                    color="#334155",
-                    arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.6) if near_count > 0 else None,
-                    zorder=5,
-                )
-                plotted_points += 1
-            ax_right.margins(x=0.14, y=0.18)
-            ax_right.set_xlabel("Mean Total Tokens per Valid Run")
-            ax_right.set_ylabel("Pass@1 (final_best)")
-            ax_right.set_title("Token Economics Pareto (Mean Tokens vs pass@1)")
-            ax_right.grid(True, linestyle=":", alpha=0.35)
-            if plotted_points == 0:
-                ax_right.text(
-                    0.5,
-                    0.5,
-                    "No valid LLM cells to plot",
-                    ha="center",
-                    va="center",
-                    transform=ax_right.transAxes,
-                )
-        else:
-            scenarios = (
-                non_llm.get("scenarios")
-                if isinstance(non_llm, dict)
-                else None
-            )
-            scenario_ids: list[str] = []
-            if isinstance(scenarios, dict):
-                for scenario_id in ("A", "B", "C"):
-                    entry = scenarios.get(scenario_id)
-                    if isinstance(entry, dict) and isinstance(
-                        entry.get("V_rand5"), dict
-                    ) and isinstance(
-                        entry["V_rand5"].get("failure_bucket_counts"), dict
-                    ):
-                        scenario_ids.append(scenario_id)
-            if scenario_ids:
-                x = np.arange(len(scenario_ids), dtype=np.float64)
-                bottoms = np.zeros(len(scenario_ids), dtype=np.float64)
-                for bucket in OUTCOME_BUCKETS:
-                    shares = []
-                    for scenario_id in scenario_ids:
-                        counts = scenarios[scenario_id]["V_rand5"]["failure_bucket_counts"]
-                        total = sum(
-                            int(float(counts.get(b, 0)))
-                            for b in OUTCOME_BUCKETS
-                            if _is_finite_number(counts.get(b))
-                        )
-                        count = (
-                            float(counts.get(bucket, 0))
-                            if _is_finite_number(counts.get(bucket))
-                            else 0.0
-                        )
-                        shares.append(count / total if total > 0 else 0.0)
-                    ax_left.bar(
-                        x,
-                        shares,
-                        bottom=bottoms,
-                        width=0.6,
-                        color=OUTCOME_COLORS.get(bucket, "#64748b"),
-                        edgecolor="white",
-                        linewidth=0.35,
-                        label=bucket,
+    with plt.rc_context(_PUB_RC):
+        fig, (ax_left, ax_right) = plt.subplots(
+            1,
+            2,
+            figsize=(FIG_W_FULL, 3.98),
+            gridspec_kw={"width_ratios": [1.14, 1.0]},
+        )
+        try:
+            if tier_modes:
+                models_in_c = sorted({e["model"] for e in tier_modes}, key=_model_sort_key)
+                # Build y positions with a clean gap between model tiers (top = 4B, bottom = Kimi)
+                y_positions: list[float] = []
+                y_labels: list[str] = []
+                tier_midpoints: list[tuple[float, str]] = []
+                ordered_entries: list[dict[str, Any]] = []
+                cursor = 0.0
+                for m_idx, model in enumerate(models_in_c):
+                    group = [e for e in tier_modes if e["model"] == model]
+                    group.sort(key=lambda e: _mode_sort_key(e["mode"]))
+                    g_ys = []
+                    for e in group:
+                        y_positions.append(cursor)
+                        y_labels.append(MODE_DISPLAY.get(e["mode"], e["mode"]))
+                        ordered_entries.append(e)
+                        g_ys.append(cursor)
+                        cursor += 1.0
+                    tier_midpoints.append((float(np.mean(g_ys)), model))
+                    if m_idx < len(models_in_c) - 1:
+                        cursor += 0.65
+
+                y_arr = np.array(y_positions, dtype=np.float64)
+                lefts = np.zeros(len(ordered_entries), dtype=np.float64)
+                for bucket in OUTCOME_ORDER_STACKED:
+                    shares = np.array(
+                        [
+                            float(e["pooled"]["outcome_bucket_shares"].get(bucket, 0.0))
+                            for e in ordered_entries
+                        ],
+                        dtype=np.float64,
                     )
-                    bottoms += np.array(shares, dtype=np.float64)
-                ax_left.set_xticks(x)
-                ax_left.set_xticklabels(
-                    [f"Scenario {sid} (V_rand5)" for sid in scenario_ids],
-                    fontsize=8,
+                    counts = [
+                        int(e["pooled"]["outcome_bucket_counts"].get(bucket, 0))
+                        for e in ordered_entries
+                    ]
+                    ax_left.barh(
+                        y_arr,
+                        shares,
+                        left=lefts,
+                        height=0.76,
+                        color=OUTCOME_COLORS[bucket],
+                        hatch=OUTCOME_HATCHES[bucket],
+                        edgecolor="white",
+                        linewidth=0.45,
+                        label=OUTCOME_SHORT_LABELS[bucket],
+                    )
+                    for idx, (sh, cnt) in enumerate(zip(shares, counts)):
+                        if cnt > 0 and sh >= 0.14:
+                            ax_left.text(
+                                lefts[idx] + sh / 2.0,
+                                y_arr[idx],
+                                str(cnt),
+                                ha="center",
+                                va="center",
+                                fontsize=6.4,
+                                fontweight="bold",
+                                color="#0f172a",
+                                bbox={
+                                    "boxstyle": "round,pad=0.14",
+                                    "facecolor": "white",
+                                    "edgecolor": "none",
+                                    "alpha": 0.88,
+                                },
+                                zorder=5,
+                            )
+                    lefts += shares
+
+                # High-contrast dark tier labels + matching Okabe-Ito color chip
+                ax_left.set_yticks(y_arr)
+                ax_left.set_yticklabels(y_labels, fontsize=6.7)
+                ax_left.invert_yaxis()
+                for mid_y, model in tier_midpoints:
+                    meta = _model_meta(model)
+                    ax_left.text(
+                        -0.295,
+                        mid_y,
+                        meta["tiny_label"],
+                        transform=ax_left.get_yaxis_transform(),
+                        ha="right",
+                        va="center",
+                        fontsize=6.8,
+                        fontweight="bold",
+                        color="#0f172a",
+                    )
+                    ax_left.plot(
+                        [-0.265],
+                        [mid_y],
+                        marker="s",
+                        markersize=4.8,
+                        color=meta["color"],
+                        markeredgecolor="#111827",
+                        markeredgewidth=0.4,
+                        transform=ax_left.get_yaxis_transform(),
+                        clip_on=False,
+                        zorder=6,
+                    )
+                for m_idx in range(len(tier_midpoints) - 1):
+                    y_gap = 0.5 * (
+                        max(y for y, e in zip(y_positions, ordered_entries) if e["model"] == models_in_c[m_idx])
+                        + min(y for y, e in zip(y_positions, ordered_entries) if e["model"] == models_in_c[m_idx + 1])
+                    )
+                    ax_left.axhline(y_gap, color="#cbd5e1", linestyle=":", linewidth=0.8)
+
+                ax_left.set_xlim(0.0, 1.0)
+                ax_left.set_xticks([0.0, 1 / 3, 2 / 3, 1.0])
+                ax_left.set_xticklabels(["0%", "33%", "67%", "100%"], fontsize=6.9)
+                ax_left.set_xlabel("Share of Scenario C Runs (n=6 / bar)")
+                ax_left.set_title("(a) Outcome Buckets (Scene C, 16 groups)", loc="left", pad=5)
+
+                # --- Panel (b): Token economics scatter (log-X) ---
+                raw_pts = []
+                for e in ordered_entries:
+                    pooled = e["pooled"]
+                    mt = _finite_or_none(pooled.get("mean_total_tokens"))
+                    sr = _finite_or_none(pooled.get("success_rate"))
+                    if mt is None or mt <= 0 or sr is None:
+                        continue
+                    raw_pts.append((float(mt), float(sr), e))
+
+                # Separate crowded y=0/6 cluster cleanly with deterministic micro-jitter
+                zero_pts = sorted([p for p in raw_pts if p[1] == 0.0], key=lambda item: item[0])
+                jitter_map: dict[tuple[str, str], float] = {}
+                pattern = [-0.036, 0.036, -0.018, 0.018]
+                for z_i, (_, _, ze) in enumerate(zero_pts):
+                    jitter_map[(ze["model"], ze["mode"])] = pattern[z_i % len(pattern)]
+
+                pts_by_key: dict[tuple[str, str], tuple[float, float]] = {}
+                for mt, sr, e in raw_pts:
+                    pooled = e["pooled"]
+                    model = e["model"]
+                    mode = e["mode"]
+                    meta = _model_meta(model)
+                    color = meta["color"]
+                    marker = MODE_MARKERS.get(mode, "o")
+                    is_api = bool(pooled.get("reasoning_tokens_source_is_api_only"))
+                    px = mt
+                    py = sr + jitter_map.get((model, mode), 0.0)
+                    pts_by_key[(model, mode)] = (px, py)
+
+                    if is_api:
+                        ax_right.scatter(
+                            [px],
+                            [py],
+                            s=44,
+                            marker=marker,
+                            c=color,
+                            edgecolors="#111827",
+                            linewidths=1.2,
+                            zorder=6,
+                        )
+                    else:
+                        ax_right.scatter(
+                            [px],
+                            [py],
+                            s=40,
+                            marker=marker,
+                            c=color,
+                            edgecolors="#334155",
+                            linewidths=0.55,
+                            zorder=6,
+                        )
+                        ax_right.scatter(
+                            [px],
+                            [py],
+                            s=96,
+                            marker="o",
+                            facecolors="none",
+                            edgecolors="#334155",
+                            linewidths=1.2,
+                            linestyle="--",
+                            zorder=5,
+                        )
+
+                # Connect V1_rs5 -> V2 underneath markers with well-separated arcs
+                rad_map = {
+                    "qwen3:4b": 0.28,
+                    "qwen3:8b": -0.30,
+                    "deepseek-flash": 0.24,
+                    "kimi-k3.1-pro": -0.22,
+                }
+                for model in models_in_c:
+                    p1 = pts_by_key.get((model, "V1_resample5"))
+                    p2 = pts_by_key.get((model, "V2"))
+                    if p1 is None or p2 is None:
+                        continue
+                    color = _model_meta(model)["color"]
+                    ax_right.annotate(
+                        "",
+                        xy=p2,
+                        xytext=p1,
+                        arrowprops={
+                            "arrowstyle": "-|>",
+                            "color": color,
+                            "lw": 1.25,
+                            "alpha": 0.90,
+                            "shrinkA": 7.0,
+                            "shrinkB": 7.5,
+                            "connectionstyle": f"arc3,rad={rad_map.get(model, 0.18)}",
+                        },
+                        zorder=2,
+                    )
+
+                ax_right.set_xscale("log")
+                ax_right.set_xlim(3800.0, 60000.0)
+                ax_right.xaxis.set_major_locator(mticker.FixedLocator([5000, 10000, 20000, 40000]))
+                ax_right.xaxis.set_major_formatter(mticker.FixedFormatter(["5k", "10k", "20k", "40k"]))
+                ax_right.xaxis.set_minor_locator(mticker.NullLocator())
+                ax_right.set_yticks([k / 6.0 for k in range(5)])
+                ax_right.set_yticklabels([f"{k}/6" for k in range(5)], fontsize=6.9)
+                ax_right.set_ylim(-0.09, 0.78)
+                ax_right.set_xlabel("Mean Total Tokens / Run (log scale)")
+                ax_right.set_ylabel("Success (best-so-far, k/6)")
+                ax_right.set_title("(b) Token Cost vs Success (Scene C)", loc="left", pad=5)
+                ax_right.grid(True, which="major", linestyle=":", alpha=0.42, linewidth=0.6)
+
+                # Dedicated orthogonal legends below axes (Option A: swatches / hollow / source)
+                bucket_handles = [
+                    Patch(
+                        facecolor=OUTCOME_COLORS[b],
+                        hatch=OUTCOME_HATCHES[b],
+                        edgecolor="#334155",
+                        linewidth=0.45,
+                        label=OUTCOME_SHORT_LABELS[b],
+                    )
+                    for b in OUTCOME_ORDER_STACKED
+                ]
+                model_handles = [
+                    Patch(
+                        facecolor=_model_meta(m)["color"],
+                        edgecolor="#111827",
+                        linewidth=0.5,
+                        label=_model_meta(m)["tiny_label"],
+                    )
+                    for m in models_in_c
+                ]
+                mode_handles = [
+                    Line2D(
+                        [0], [0], marker=MODE_MARKERS[md], color="none",
+                        markerfacecolor="white", markeredgecolor="#111827",
+                        markeredgewidth=1.0, markersize=5.4, label=MODE_DISPLAY[md],
+                    )
+                    for md in MODE_ORDER
+                ]
+                dashed_ring_handle = ax_right.scatter(
+                    [], [], s=76, marker="o", facecolors="none",
+                    edgecolors="#334155", linewidths=1.2, linestyle="--",
+                    label="estimated (ring)",
                 )
-                ax_left.set_ylim(0.0, 1.0)
-                ax_left.set_ylabel("Share of Monte Carlo trials")
-                ax_left.set_title("V_rand5 Baseline Outcome Distribution (Non-LLM Preview)")
-                ax_left.grid(True, axis="y", linestyle=":", alpha=0.35)
-                ax_left.legend(
-                    loc="upper left",
-                    bbox_to_anchor=(1.01, 1.0),
-                    fontsize=6.5,
+                source_handles = [
+                    Line2D(
+                        [0], [0], marker="o", color="none",
+                        markerfacecolor="#e2e8f0", markeredgecolor="#111827",
+                        markeredgewidth=1.25, markersize=5.4, label="api (exact)",
+                    ),
+                    dashed_ring_handle,
+                    Line2D(
+                        [0], [0], color="#475569", lw=1.15,
+                        marker=">", markersize=3.8, label="V1_rs5→V2",
+                    ),
+                ]
+                fig.subplots_adjust(left=0.225, right=0.975, top=0.92, bottom=0.315, wspace=0.28)
+                # Subtle vertical divider separating (a) and (b) legends
+                fig.add_artist(
+                    Line2D(
+                        [0.502, 0.502],
+                        [0.015, 0.172],
+                        transform=fig.transFigure,
+                        color="#cbd5e1",
+                        linewidth=0.8,
+                    )
+                )
+                fig.text(
+                    0.26,
+                    0.158,
+                    "Outcomes (a):",
+                    ha="center",
+                    va="bottom",
+                    fontsize=6.3,
+                    fontweight="bold",
+                    color="#334155",
+                )
+                fig.legend(
+                    handles=bucket_handles,
+                    loc="lower center",
+                    bbox_to_anchor=(0.26, 0.068),
+                    ncol=3,
                     frameon=False,
+                    columnspacing=0.75,
+                    handletextpad=0.35,
+                    handlelength=1.4,
+                    fontsize=6.3,
+                )
+                fig.text(
+                    0.26,
+                    0.015,
+                    "y micro-jittered ±0.2/6 at 0/6 in (b) for visibility.",
+                    ha="center",
+                    va="bottom",
+                    fontsize=6.0,
+                    color="#475569",
+                    style="italic",
+                )
+                # Panel (b) 3 orthogonal legend rows with explicit titles
+                fig.text(0.518, 0.130, "Model (color):", ha="left", va="center", fontsize=6.2, fontweight="bold", color="#334155")
+                fig.legend(
+                    handles=model_handles,
+                    loc="center left",
+                    bbox_to_anchor=(0.642, 0.130),
+                    ncol=4,
+                    frameon=False,
+                    columnspacing=0.85,
+                    handletextpad=0.32,
+                    handlelength=1.15,
+                    fontsize=6.3,
+                )
+                fig.text(0.518, 0.080, "Mode (shape):", ha="left", va="center", fontsize=6.2, fontweight="bold", color="#334155")
+                fig.legend(
+                    handles=mode_handles,
+                    loc="center left",
+                    bbox_to_anchor=(0.642, 0.080),
+                    ncol=4,
+                    frameon=False,
+                    columnspacing=0.95,
+                    handletextpad=0.32,
+                    fontsize=6.3,
+                )
+                fig.text(0.518, 0.030, "Source:", ha="left", va="center", fontsize=6.2, fontweight="bold", color="#334155")
+                fig.legend(
+                    handles=source_handles,
+                    loc="center left",
+                    bbox_to_anchor=(0.642, 0.030),
+                    ncol=3,
+                    frameon=False,
+                    columnspacing=0.85,
+                    handletextpad=0.32,
+                    fontsize=6.3,
                 )
             else:
+                ax_left.text(0.5, 0.5, "Awaiting Scenario C LLM runs", ha="center", va="center")
+                ax_left.set_axis_off()
+                ax_right.text(0.5, 0.5, "Awaiting Scenario C token data", ha="center", va="center")
+                ax_right.set_axis_off()
+            return _save_figure(fig, out_png, dpi=dpi, also_pdf=True)
+        finally:
+            plt.close(fig)
+
+
+def _short_engine_tag(family: Any) -> str:
+    raw = str(family or "").strip().lower()
+    mapping = {
+        "hnsw": "HNSW",
+        "ivf_sq8": "SQ8",
+        "ivf_pq": "PQ",
+        "ivf_flat": "IVF",
+        "exact": "Exact",
+    }
+    if raw in mapping:
+        return mapping[raw]
+    if "trunc" in raw:
+        return "TRUNC"
+    if "unparsed" in raw:
+        return "PARSE"
+    return raw[:5].upper() if raw else "?"
+
+
+def _resolve_exemplar_traces(
+    exemplar_paths: Sequence[Path | str] | None,
+    loaded_traces: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    if exemplar_paths:
+        for raw_p in exemplar_paths:
+            p = Path(raw_p)
+            if not p.is_file():
+                continue
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    rec = dict(data)
+                    rec["_source_file"] = p.name
+                    records.append(rec)
+            except Exception:
+                continue
+        return records
+
+    # Fallback: pick up to 1 Scenario C V2 trace per model tier from loaded_traces
+    by_model: dict[str, list[dict[str, Any]]] = {}
+    for t in loaded_traces:
+        if not isinstance(t, dict):
+            continue
+        if str(t.get("scenario_id") or "").upper() != "C":
+            continue
+        if _normalize_mode_safe(t.get("mode")) != "V2":
+            continue
+        excl, _ = is_excluded_run(t)
+        if excl:
+            continue
+        by_model.setdefault(str(t.get("model") or "unknown"), []).append(t)
+    for model in sorted(by_model.keys(), key=_model_sort_key):
+        cands = sorted(
+            by_model[model],
+            key=lambda x: (str(x.get("_source_file") or ""), str(x.get("seed") or "")),
+        )
+        records.append(cands[0])
+    return records[:4]
+
+
+def _render_fig4(
+    aggregation: dict[str, Any],
+    exemplar_traces: Sequence[dict[str, Any]],
+    out_png: Path,
+    dpi: int,
+) -> tuple[Path, Path | None]:
+    """Fig 4: Scenario C 4-tier dumbbell gain (V1_rs5 vs V2) + V2 trajectories.
+
+    Note: Panel (a) intentionally avoids claiming a monotone "scaling law"
+    because vendors, architectures, decoding regimes, and n=6 Wilson CIs differ.
+    """
+    ladder = list(aggregation.get("scenario_c_ladder", []))
+    scenario_c = SCENARIOS.get("C", {})
+    m_limit_c = float(scenario_c.get("m_limit", 70.0))
+
+    with plt.rc_context(_PUB_RC):
+        fig, (ax_left, ax_right) = plt.subplots(
+            1,
+            2,
+            figsize=(FIG_W_FULL, 3.35),
+            gridspec_kw={"width_ratios": [1.0, 1.18]},
+        )
+        try:
+            # --- Panel (a): Dumbbell V1_rs5 vs V2 ---
+            if ladder:
+                y_arr = np.arange(len(ladder), dtype=np.float64)
+                for idx, entry in enumerate(ladder):
+                    r1 = _finite_or_none(entry.get("v1_rs5_rate"))
+                    r2 = _finite_or_none(entry.get("v2_rate"))
+                    l1 = _finite_or_none(entry.get("v1_rs5_ci95_low"))
+                    h1 = _finite_or_none(entry.get("v1_rs5_ci95_high"))
+                    l2 = _finite_or_none(entry.get("v2_ci95_low"))
+                    h2 = _finite_or_none(entry.get("v2_ci95_high"))
+                    dk = entry.get("delta_k")
+
+                    y1 = idx - 0.14
+                    y2 = idx + 0.14
+                    if r1 is not None and r2 is not None:
+                        seg_c = "#009E73" if (dk is not None and dk >= 0) else "#D55E00"
+                        ax_left.plot(
+                            [r1, r2],
+                            [y1, y2],
+                            color=seg_c,
+                            linewidth=1.5,
+                            alpha=0.88,
+                            zorder=2,
+                        )
+                    if r1 is not None:
+                        xerr1 = (
+                            [[max(0.0, r1 - l1)], [max(0.0, h1 - r1)]]
+                            if (l1 is not None and h1 is not None)
+                            else None
+                        )
+                        ax_left.errorbar(
+                            [r1],
+                            [y1],
+                            xerr=xerr1,
+                            fmt="o",
+                            color="#64748b",
+                            markerfacecolor="white",
+                            markeredgecolor="#334155",
+                            markeredgewidth=1.0,
+                            ecolor="#94a3b8",
+                            elinewidth=0.9,
+                            capsize=2.2,
+                            markersize=5.2,
+                            zorder=4,
+                        )
+                    if r2 is not None:
+                        xerr2 = (
+                            [[max(0.0, r2 - l2)], [max(0.0, h2 - r2)]]
+                            if (l2 is not None and h2 is not None)
+                            else None
+                        )
+                        ax_left.errorbar(
+                            [r2],
+                            [y2],
+                            xerr=xerr2,
+                            fmt="D",
+                            color="#0072B2",
+                            markerfacecolor="#0072B2",
+                            markeredgecolor="#111827",
+                            markeredgewidth=0.5,
+                            ecolor="#0072B2",
+                            elinewidth=0.9,
+                            capsize=2.2,
+                            markersize=5.2,
+                            zorder=5,
+                        )
+
+                    # Right-margin delta badge
+                    delta_str = entry.get("delta_str", "n/a")
+                    badge_c = "#065F46" if (dk is not None and dk > 0) else ("#9A3412" if (dk is not None and dk < 0) else "#475569")
+                    ax_left.text(
+                        1.175,
+                        idx,
+                        delta_str,
+                        ha="center",
+                        va="center",
+                        fontsize=7.0,
+                        fontweight="bold",
+                        color=badge_c,
+                        zorder=6,
+                    )
+
                 ax_left.text(
-                    0.5,
-                    0.5,
-                    "No LLM runs and no V_rand5 baseline data available",
+                    1.175,
+                    len(ladder) - 0.34,
+                    "Δ(V2−V1_rs5)",
                     ha="center",
-                    va="center",
-                    transform=ax_left.transAxes,
+                    va="bottom",
+                    fontsize=6.0,
+                    color="#475569",
+                    fontweight="bold",
                 )
+                y_tick_labels = []
+                for entry in ladder:
+                    lbl = entry["tier_label"]
+                    if entry["model"] == "deepseek-flash":
+                        lbl = lbl.replace("deepseek-flash", "deepseek-flash*")
+                    elif entry["model"] == "kimi-k3.1-pro":
+                        lbl = lbl.replace("kimi-k3.1-pro", "kimi-k3.1-pro†")
+                    y_tick_labels.append(lbl)
+                ax_left.set_yticks(y_arr)
+                ax_left.set_yticklabels(y_tick_labels, fontsize=6.6)
+                ax_left.set_xlim(-0.08, 1.35)
+                ax_left.set_ylim(-0.55, len(ladder) - 0.14)
+                ax_left.set_xticks([0.0, 2 / 6, 4 / 6, 1.0])
+                ax_left.set_xticklabels(["0/6", "2/6", "4/6", "6/6"], fontsize=6.9)
+                ax_left.axvline(0.0, color="#e2e8f0", linewidth=0.6, zorder=0)
+                ax_left.axvline(1.0, color="#e2e8f0", linewidth=0.6, zorder=0)
+                ax_left.set_xlabel("Success Rate (best-so-far, Wilson 95% CI)")
+                ax_left.set_title("(a) V2 vs V1_rs5 (Scene C, n=6/arm)", loc="left", pad=5)
+                ax_left.grid(True, axis="x", linestyle=":", alpha=0.4, linewidth=0.6)
+            else:
+                ax_left.text(0.5, 0.5, "No V1_rs5 / V2 Scenario C data", ha="center", va="center")
                 ax_left.set_axis_off()
 
-            ax_right.text(
-                0.5,
-                0.5,
-                "Awaiting LLM traces",
-                ha="center",
-                va="center",
-                fontsize=12,
-                color="#475569",
-                transform=ax_right.transAxes,
-            )
-            ax_right.set_axis_off()
-            ax_right.set_title("Token Economics (LLM runs required)")
+            # --- Panel (b): Exemplar round-by-round trajectories (collision-free) ---
+            if exemplar_traces:
+                non_eval_y = 133.5
+                ax_right.axhspan(53.0, m_limit_c, color="#009E73", alpha=0.07, zorder=0)
+                ax_right.axhline(m_limit_c, color="#D55E00", linestyle="--", linewidth=1.0, zorder=1)
+                ax_right.axhline(126.0, color="#94a3b8", linestyle=":", linewidth=0.8, zorder=1)
+                # Keep M_limit label on empty left side away from R5 markers
+                ax_right.text(
+                    0.82,
+                    m_limit_c - 1.5,
+                    f"M ≤ {m_limit_c:.0f} MB",
+                    fontsize=6.5,
+                    color="#9A3412",
+                    ha="left",
+                    va="top",
+                    bbox={"facecolor": "#f0fdf4", "alpha": 0.90, "edgecolor": "none", "pad": 0.7},
+                    zorder=8,
+                )
+                ax_right.text(
+                    0.82,
+                    140.5,
+                    "Trunc. / Parse Err (no mem)",
+                    fontsize=6.3,
+                    color="#475569",
+                    ha="left",
+                    va="bottom",
+                    style="italic",
+                )
 
-        fig.suptitle("Fig. 3 — Failure Buckets and Token Economics", fontsize=13)
-        fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
-        return _save_figure(fig, out_png, dpi=dpi, also_pdf=True)
-    finally:
-        plt.close(fig)
+                # Pre-collect all points to stagger coincident (round, y) pairs
+                shown_traces = list(exemplar_traces[:4])
+                parsed_trajs: list[list[dict[str, Any]]] = []
+                max_round_seen = 5
+                for t_idx, trace in enumerate(shown_traces):
+                    rounds = _rounds_of(trace)
+                    pts = []
+                    for r_pos, r in enumerate(rounds):
+                        rn = _round_number(r, r_pos + 1)
+                        max_round_seen = max(max_round_seen, rn)
+                        m_dict = r.get("metrics") if isinstance(r.get("metrics"), dict) else {}
+                        mem = _finite_or_none(m_dict.get("serving_peak_wset_mb"))
+                        pts.append(
+                            {
+                                "t_idx": t_idx,
+                                "r_pos": r_pos,
+                                "n_rounds": len(rounds),
+                                "rn": float(rn),
+                                "x": float(rn),
+                                "y": float(non_eval_y if mem is None else mem),
+                                "is_non_eval": mem is None,
+                                "bucket": str(r.get("bucket") or ""),
+                                "family": str(r.get("strategy_family") or ""),
+                            }
+                        )
+                    parsed_trajs.append(pts)
+
+                # Algorithmic horizontal stagger for overlapping points within same round
+                all_pts = [p for traj in parsed_trajs for p in traj]
+                for rn_val in sorted({p["rn"] for p in all_pts}):
+                    same_r = sorted([p for p in all_pts if p["rn"] == rn_val], key=lambda p: (p["y"], p["t_idx"]))
+                    used: list[list[dict[str, Any]]] = []
+                    for p in same_r:
+                        placed = False
+                        for grp in used:
+                            if abs(p["y"] - grp[0]["y"]) <= 3.2:
+                                grp.append(p)
+                                placed = True
+                                break
+                        if not placed:
+                            used.append([p])
+                    for grp in used:
+                        if len(grp) > 1:
+                            offsets = np.linspace(-0.085, 0.085, len(grp))
+                            for gp, dx in zip(grp, offsets):
+                                gp["x"] = gp["rn"] + float(dx)
+
+                # Draw trajectory lines first (under markers)
+                for t_idx, trace in enumerate(shown_traces):
+                    color = _model_meta(str(trace.get("model") or "unknown"))["color"]
+                    pts = parsed_trajs[t_idx]
+                    if len(pts) >= 2:
+                        ax_right.plot(
+                            [p["x"] for p in pts],
+                            [p["y"] for p in pts],
+                            color=color,
+                            linewidth=1.25,
+                            alpha=0.88,
+                            linestyle="-",
+                            zorder=3,
+                        )
+
+                # Draw markers
+                for t_idx, trace in enumerate(shown_traces):
+                    color = _model_meta(str(trace.get("model") or "unknown"))["color"]
+                    for p in parsed_trajs[t_idx]:
+                        bkt = p["bucket"]
+                        if bkt == "SUCCESS":
+                            ax_right.scatter(
+                                [p["x"]], [p["y"]], marker="*", s=98, c=color,
+                                edgecolors="#111827", linewidths=0.55, zorder=7,
+                            )
+                        elif bkt == "SYNTAX_OR_API_ERROR" or p["is_non_eval"]:
+                            ax_right.scatter(
+                                [p["x"]], [p["y"]], marker="X", s=46, c=color,
+                                edgecolors="#111827", linewidths=0.5, zorder=7,
+                            )
+                        elif bkt == "RECALL_BELOW_TARGET":
+                            ax_right.scatter(
+                                [p["x"]], [p["y"]], marker="s", s=34, c="white",
+                                edgecolors=color, linewidths=1.35, zorder=6,
+                            )
+                        else:
+                            ax_right.scatter(
+                                [p["x"]], [p["y"]], marker="o", s=33, c=color,
+                                edgecolors="#111827", linewidths=0.45, zorder=6,
+                            )
+
+                # Deduplicated, haloed engine annotations (one tag per round/cluster/engine)
+                labeled_clusters: list[tuple[float, float, str]] = []
+                for t_idx, trace in enumerate(shown_traces):
+                    pts = parsed_trajs[t_idx]
+                    for p in pts:
+                        prev_fam = pts[p["r_pos"] - 1]["family"] if p["r_pos"] > 0 else None
+                        should_label = (
+                            p["r_pos"] == 0
+                            or p["r_pos"] == p["n_rounds"] - 1
+                            or p["family"] != prev_fam
+                            or p["bucket"] == "SUCCESS"
+                        )
+                        if not should_label:
+                            continue
+                        tag = _short_engine_tag(p["family"])
+                        if tag in ("TRUNC", "PARSE"):
+                            continue
+                        if any(
+                            abs(p["rn"] - lr) < 0.01 and abs(p["y"] - ly) <= 4.0 and tag == lt
+                            for lr, ly, lt in labeled_clusters
+                        ):
+                            continue
+                        labeled_clusters.append((p["rn"], p["y"], tag))
+                        # Smart placement avoiding neighboring points in same round
+                        peers_above = any(
+                            abs(q["rn"] - p["rn"]) < 0.01 and 1.0 < (q["y"] - p["y"]) <= 12.0
+                            for q in all_pts
+                        )
+                        peers_below = any(
+                            abs(q["rn"] - p["rn"]) < 0.01 and 1.0 < (p["y"] - q["y"]) <= 12.0
+                            for q in all_pts
+                        )
+                        if p["y"] < m_limit_c:
+                            dx_pt, dy_pt, ha_s, va_s = 0, -9.0, "center", "top"
+                        elif tag == "HNSW" and peers_above:
+                            dx_pt, dy_pt, ha_s, va_s = 0, -9.0, "center", "top"
+                        elif tag == "PQ" and p["y"] >= 115.0:
+                            dx_pt, dy_pt, ha_s, va_s = 0, -9.0, "center", "top"
+                        elif tag == "IVF" and peers_below:
+                            dx_pt, dy_pt, ha_s, va_s = 0, 7.0, "center", "bottom"
+                        elif tag == "PQ" and (peers_above or peers_below):
+                            dx_pt, dy_pt, ha_s, va_s = (8.0, 0.0, "left", "center") if p["y"] < 90 else (-8.0, 0.0, "right", "center")
+                        else:
+                            dx_pt, dy_pt, ha_s, va_s = 0, 7.5, "center", "bottom"
+                        ax_right.annotate(
+                            tag,
+                            (p["x"], p["y"]),
+                            xytext=(dx_pt, dy_pt),
+                            textcoords="offset points",
+                            ha=ha_s,
+                            va=va_s,
+                            fontsize=6.1,
+                            fontweight="bold",
+                            color="#0f172a",
+                            bbox={"facecolor": "white", "alpha": 0.88, "edgecolor": "none", "pad": 0.7},
+                            zorder=9,
+                        )
+
+                # Categorical y-axis break marks between 120 MB and Err track
+                d_brk = 0.018
+                ax_right.plot(
+                    [-d_brk, d_brk], [0.768 - d_brk, 0.768 + d_brk],
+                    transform=ax_right.transAxes, color="#334155", clip_on=False, lw=1.0, zorder=10,
+                )
+                ax_right.plot(
+                    [-d_brk, d_brk], [0.790 - d_brk, 0.790 + d_brk],
+                    transform=ax_right.transAxes, color="#334155", clip_on=False, lw=1.0, zorder=10,
+                )
+                ax_right.set_xticks(list(range(1, max_round_seen + 1)))
+                ax_right.set_xlim(0.72, max_round_seen + 0.32)
+                ax_right.set_ylim(53.0, 147.0)
+                ax_right.set_yticks([60, 70, 80, 90, 100, 110, 120, non_eval_y])
+                ax_right.set_yticklabels(["60", "70", "80", "90", "100", "110", "120", "Err*"], fontsize=6.8)
+                ax_right.set_xlabel("V2 Iteration Round")
+                ax_right.set_ylabel("Serving Peak Memory (MB)")
+                ax_right.set_title("(b) Exemplar V2 Trajectories (Scene C)", loc="left", pad=5)
+                ax_right.grid(True, axis="y", linestyle=":", alpha=0.35, linewidth=0.6)
+            else:
+                ax_right.text(0.5, 0.5, "Awaiting exemplar traces", ha="center", va="center")
+                ax_right.set_axis_off()
+
+            # Legends cleanly below figure
+            left_handles = [
+                Line2D(
+                    [0], [0], marker="o", color="#94a3b8", markerfacecolor="white",
+                    markeredgecolor="#334155", markeredgewidth=1.0, markersize=5.0,
+                    lw=0.9, label="V1_rs5 (95% CI)",
+                ),
+                Line2D(
+                    [0], [0], marker="D", color="#0072B2", markerfacecolor="#0072B2",
+                    markeredgecolor="#111827", markeredgewidth=0.5, markersize=5.0,
+                    lw=0.9, label="V2 (95% CI)",
+                ),
+                Line2D([0], [0], color="#009E73", lw=1.6, label="Gain (V2>V1_rs5)"),
+                Line2D([0], [0], color="#D55E00", lw=1.6, label="Drop (V2<V1_rs5)"),
+            ]
+            right_model_handles = []
+            for tr in exemplar_traces[:4]:
+                m = str(tr.get("model") or "unknown")
+                meta = _model_meta(m)
+                cg_s = "free" if tr.get("codegen_mode") == "free" else "tmpl"
+                right_model_handles.append(
+                    Line2D(
+                        [0], [0], color=meta["color"], lw=1.4,
+                        label=f"{meta['tiny_label']} ({cg_s}, s{tr.get('seed')})",
+                    )
+                )
+            event_handles = [
+                Line2D([0], [0], marker="*", color="none", markerfacecolor="#475569", markeredgecolor="#111827", markersize=7.5, label="SUCCESS"),
+                Line2D([0], [0], marker="o", color="none", markerfacecolor="#475569", markeredgecolor="#111827", markersize=4.8, label="MEM>70"),
+                Line2D([0], [0], marker="s", color="none", markerfacecolor="white", markeredgecolor="#475569", markeredgewidth=1.2, markersize=4.8, label="R<0.85"),
+                Line2D([0], [0], marker="X", color="none", markerfacecolor="#475569", markeredgecolor="#111827", markersize=5.2, label="Trunc/Err"),
+            ]
+
+            fig.subplots_adjust(left=0.17, right=0.99, top=0.90, bottom=0.28, wspace=0.33)
+            fig.legend(
+                handles=left_handles,
+                loc="lower center",
+                bbox_to_anchor=(0.24, 0.085),
+                ncol=2,
+                frameon=False,
+                columnspacing=0.8,
+                handletextpad=0.35,
+                fontsize=6.4,
+            )
+            if right_model_handles:
+                fig.legend(
+                    handles=right_model_handles,
+                    loc="lower center",
+                    bbox_to_anchor=(0.72, 0.085),
+                    ncol=2,
+                    frameon=False,
+                    columnspacing=0.8,
+                    handletextpad=0.35,
+                    fontsize=6.4,
+                )
+            fig.legend(
+                handles=event_handles,
+                loc="lower center",
+                bbox_to_anchor=(0.72, 0.012),
+                ncol=4,
+                frameon=False,
+                columnspacing=0.75,
+                handletextpad=0.25,
+                fontsize=6.3,
+            )
+            fig.text(
+                0.24,
+                0.010,
+                "All 95% CIs overlap; exploratory (n=6/arm).\n*T differs (0.7 vs 0.0) · †server-fixed · Not a scaling law.",
+                ha="center",
+                va="bottom",
+                fontsize=6.0,
+                color="#475569",
+                style="italic",
+                linespacing=1.25,
+            )
+            return _save_figure(fig, out_png, dpi=dpi, also_pdf=True)
+        finally:
+            plt.close(fig)
 
 
 def export_report_bundle(
     *,
     runs_dir: Path | str | None = None,
+    runs_dirs: Sequence[Path | str | tuple[str, Path | str]] | None = None,
     traces: Sequence[dict[str, Any]] | None = None,
+    exemplar_traces: Sequence[Path | str] | None = None,
+    pilot_traces: Sequence[Path | str] | None = None,
     baselines_dir: Path | str = REPO_ROOT / "outputs" / "baselines",
     out_figures_dir: Path | str = REPO_ROOT / "outputs" / "figures" / "report",
     out_reports_dir: Path | str = REPO_ROOT / "outputs" / "reports",
     dpi: int = 300,
 ) -> dict[str, Any]:
-    """Export the core 3-figure / 2-table report bundle and summary JSON."""
+    """Export the 4-figure / 3-table bundle, supplementary CSVs, and summary JSON."""
+    if runs_dir is not None and runs_dirs is not None:
+        raise ValueError("Pass either runs_dir or runs_dirs, not both.")
+
+    warnings: list[str] = []
+    loaded_batches: list[str] = []
+    using_default_batches = False
     if traces is not None:
         trace_records = list(traces)
         invalid_files: list[dict[str, Any]] = []
+    elif runs_dirs is not None:
+        trace_records, invalid_files, loaded_batches = load_run_batches(runs_dirs)
+    elif runs_dir is not None:
+        single = Path(runs_dir)
+        trace_records, invalid_files = load_run_traces(single)
+        if single.is_dir():
+            loaded_batches = [single.name]
     else:
-        target_runs_dir = (
-            Path(runs_dir)
-            if runs_dir is not None
-            else REPO_ROOT / "outputs" / "runs"
-        )
-        trace_records, invalid_files = load_run_traces(target_runs_dir)
+        using_default_batches = True
+        default_dirs: list[tuple[str, Path]] = []
+        for bname in DEFAULT_RUN_BATCHES:
+            bpath = REPO_ROOT / "outputs" / "runs" / bname
+            if bpath.is_dir():
+                default_dirs.append((bname, bpath))
+            else:
+                warnings.append(f"Default batch directory not found: {bname}")
+        trace_records, invalid_files, loaded_batches = load_run_batches(default_dirs)
 
     aggregation = aggregate_experiment_runs(
         trace_records, invalid_files=invalid_files
@@ -3085,10 +5176,11 @@ def export_report_bundle(
     baselines_path = Path(baselines_dir)
     out_figures = Path(out_figures_dir)
     out_reports = Path(out_reports_dir)
+    supp_dir = out_reports / "supplementary"
     out_figures.mkdir(parents=True, exist_ok=True)
     out_reports.mkdir(parents=True, exist_ok=True)
+    supp_dir.mkdir(parents=True, exist_ok=True)
 
-    warnings: list[str] = []
     pareto_3k = _load_baseline_json(
         baselines_path / "pareto_3k.json", warnings, "pareto_3k"
     )
@@ -3100,17 +5192,45 @@ def export_report_bundle(
     )
     non_llm_loaded = non_llm is not None
 
+    # Resolve pilot non-reasoning rows (Table 3 footnote only; excluded from denominators)
+    if pilot_traces is not None:
+        pilot_rows = _load_pilot_rows(pilot_traces)
+    elif using_default_batches:
+        default_pilot_paths = [
+            REPO_ROOT / "outputs" / "runs" / rel for rel in DEFAULT_PILOT_TRACES
+        ]
+        pilot_rows = _load_pilot_rows(default_pilot_paths)
+    else:
+        pilot_rows = []
+
+    # Resolve exemplar V2 trajectories for Fig 4b
+    if exemplar_traces is not None:
+        exemplar_records = _resolve_exemplar_traces(exemplar_traces, trace_records)
+    elif using_default_batches:
+        default_ex_paths = [
+            REPO_ROOT / "outputs" / "runs" / rel for rel in DEFAULT_EXEMPLAR_TRACES
+        ]
+        existing_ex = [p for p in default_ex_paths if p.is_file()]
+        exemplar_records = _resolve_exemplar_traces(
+            existing_ex if existing_ex else None, trace_records
+        )
+    else:
+        exemplar_records = _resolve_exemplar_traces(None, trace_records)
+
     table1_md = out_reports / "table1_channel2_bm25.md"
     table1_csv = out_reports / "table1_channel2_bm25.csv"
     table2_ablation_md = out_reports / "table2_ablation_and_economics.md"
     table2_ablation_csv = out_reports / "table2_ablation_and_economics.csv"
     table2_failure_md = out_reports / "table2_failure_buckets.md"
     table2_failure_csv = out_reports / "table2_failure_buckets.csv"
+    table3_md = out_reports / "table3_scenario_c_frontier.md"
+    table3_csv = out_reports / "table3_scenario_c_frontier.csv"
     summary_path = out_reports / "summary.json"
 
     fig1_png = out_figures / "fig1_pareto_frontiers.png"
     fig2_png = out_figures / "fig2_ablation_pass_rates.png"
     fig3_png = out_figures / "fig3_failure_buckets_and_cost.png"
+    fig4_png = out_figures / "fig4_frontier_ladder_and_trajectories.png"
 
     table1_md_text, table1_csv_text = _build_table1(pareto_3k, pareto_30k)
     _atomic_write_text(table1_md, table1_md_text)
@@ -3124,6 +5244,14 @@ def export_report_bundle(
     _atomic_write_text(table2_failure_md, failure_md_text)
     _atomic_write_text(table2_failure_csv, failure_csv_text)
 
+    table3_md_text, table3_csv_text = _build_table3_scenario_c_frontier(
+        aggregation, pilot_rows=pilot_rows
+    )
+    _atomic_write_text(table3_md, table3_md_text)
+    _atomic_write_text(table3_csv, table3_csv_text)
+
+    supp_artifacts = _export_supplementary_csvs(aggregation, non_llm, supp_dir)
+
     fig1_png_path, fig1_pdf_path = _render_fig1(
         pareto_3k, pareto_30k, fig1_png, int(dpi)
     )
@@ -3132,6 +5260,9 @@ def export_report_bundle(
     )
     fig3_png_path, fig3_pdf_path = _render_fig3(
         aggregation, non_llm, fig3_png, int(dpi)
+    )
+    fig4_png_path, fig4_pdf_path = _render_fig4(
+        aggregation, exemplar_records, fig4_png, int(dpi)
     )
 
     artifacts = {
@@ -3142,17 +5273,26 @@ def export_report_bundle(
         "table2_ablation_and_economics_csv": _rel_path(table2_ablation_csv),
         "table2_failure_buckets_md": _rel_path(table2_failure_md),
         "table2_failure_buckets_csv": _rel_path(table2_failure_csv),
+        "table3_scenario_c_frontier_md": _rel_path(table3_md),
+        "table3_scenario_c_frontier_csv": _rel_path(table3_csv),
         "fig1_pareto_frontiers_png": _rel_path(fig1_png_path),
         "fig1_pareto_frontiers_pdf": _rel_path(fig1_pdf_path) if fig1_pdf_path else None,
         "fig2_ablation_pass_rates_png": _rel_path(fig2_png_path),
         "fig2_ablation_pass_rates_pdf": _rel_path(fig2_pdf_path) if fig2_pdf_path else None,
         "fig3_failure_buckets_and_cost_png": _rel_path(fig3_png_path),
         "fig3_failure_buckets_and_cost_pdf": _rel_path(fig3_pdf_path) if fig3_pdf_path else None,
+        "fig4_frontier_ladder_and_trajectories_png": _rel_path(fig4_png_path),
+        "fig4_frontier_ladder_and_trajectories_pdf": _rel_path(fig4_pdf_path) if fig4_pdf_path else None,
     }
+    artifacts.update(supp_artifacts)
     warnings_safe = [sanitize_trace_text(w) for w in warnings]
+    exemplar_names = [str(t.get("_source_file") or "") for t in exemplar_records]
 
     summary_payload = {
         "schema_version": SCHEMA_VERSION,
+        "source_batches_loaded": loaded_batches,
+        "exemplar_traces_used": exemplar_names,
+        "pilot_rows_count": len(pilot_rows),
         "aggregation": aggregation,
         "non_llm_baselines_loaded": bool(non_llm_loaded),
         "has_llm_runs": has_llm_runs,
@@ -3163,6 +5303,8 @@ def export_report_bundle(
 
     return {
         "schema_version": SCHEMA_VERSION,
+        "source_batches_loaded": loaded_batches,
+        "exemplar_traces_used": exemplar_names,
         "summary_json": _rel_path(summary_path),
         "summary": _to_json_safe(summary_payload),
         "aggregation": aggregation,
@@ -3183,12 +5325,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(
-        description="Export the core 3-figure / 2-table LLM retrieval report bundle."
+        description="Export the publication-grade 4-figure / 3-table retrieval report bundle."
     )
     parser.add_argument(
         "--runs-dir",
         default=None,
-        help="Directory containing run trace JSON files (default: outputs/runs).",
+        help="Single directory containing run trace JSON files (mutually exclusive with --runs-dirs).",
+    )
+    parser.add_argument(
+        "--runs-dirs",
+        nargs="+",
+        default=None,
+        help=(
+            "Explicit allow-list of batch directories "
+            "(default when omitted: outputs/runs/exp_v1 outputs/runs/exp_v1_frontier_scenC)."
+        ),
+    )
+    parser.add_argument(
+        "--exemplar-traces",
+        nargs="+",
+        default=None,
+        help="Optional list of 3-4 Scenario C V2 trace JSON paths for Fig. 4b.",
+    )
+    parser.add_argument(
+        "--pilot-traces",
+        nargs="+",
+        default=None,
+        help="Optional list of non-reasoning pilot trace JSON paths for Table 3 footnote rows.",
     )
     parser.add_argument(
         "--baselines-dir",
@@ -3229,9 +5392,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         else REPO_ROOT / "outputs" / "reports"
     )
     runs_dir = Path(args.runs_dir) if args.runs_dir is not None else None
+    runs_dirs = [Path(d) for d in args.runs_dirs] if args.runs_dirs else None
+    exemplar_traces = (
+        [Path(p) for p in args.exemplar_traces] if args.exemplar_traces else None
+    )
+    pilot_traces = (
+        [Path(p) for p in args.pilot_traces] if args.pilot_traces else None
+    )
 
     bundle = export_report_bundle(
         runs_dir=runs_dir,
+        runs_dirs=runs_dirs,
+        exemplar_traces=exemplar_traces,
+        pilot_traces=pilot_traces,
         baselines_dir=baselines_dir,
         out_figures_dir=out_figures_dir,
         out_reports_dir=out_reports_dir,
@@ -3240,6 +5413,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     exclusion = bundle["aggregation"]["exclusion_counts"]
     print(
         "Report bundle exported: "
+        f"batches={bundle['source_batches_loaded']}, "
         f"valid_runs={exclusion['valid_runs']}, "
         f"excluded_total={exclusion['excluded_total']}, "
         f"has_llm_runs={bundle['has_llm_runs']}, "
@@ -3255,6 +5429,12 @@ __all__ = [
     "EXCLUDED_TERMINAL_STATUSES",
     "FAILURE_ONLY_BUCKETS",
     "OUTCOME_BUCKETS",
+    "OUTCOME_ORDER_STACKED",
+    "MODEL_TIERS",
+    "DEFAULT_RUN_BATCHES",
+    "DEFAULT_PILOT_TRACES",
+    "DEFAULT_EXEMPLAR_TRACES",
+    "FIG_W_FULL",
     "Z_95",
     "wilson_ci",
     "pass_at_k",
@@ -3266,6 +5446,7 @@ __all__ = [
     "plot_timeline_distribution",
     "plot_pca_scatter",
     "load_run_traces",
+    "load_run_batches",
     "aggregate_experiment_runs",
     "export_report_bundle",
     "main",

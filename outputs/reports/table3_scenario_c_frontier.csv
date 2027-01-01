@@ -1,0 +1,20 @@
+RowKind,Model,ParamsTotalActive,Mode,SourceBatch,Pooled_k_n,Wilson95CI,Free_k_n,Tmpl_k_n,Delta_V2_minus_V1rs5,Round1PassAt1,WinFQPSMedian_omp8,MeanTotalTokens,MeanReasoningTokens,ReasoningSource,SamplingRegime,Notes
+MAIN_C,qwen3:4b,4.0B / 4.0B,V0,exp_v1,1/6 (16.7%),"[3.0%, 56.4%]",1/3,0/3,'-,1/6,3286.97,5932.8,5073.3,estimated,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,qwen3:4b,4.0B / 4.0B,V1,exp_v1,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,7172.8,6109.8,estimated,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,qwen3:4b,4.0B / 4.0B,V1_resample5,exp_v1,4/6 (66.7%),"[30.0%, 90.3%]",1/3,3/3,'-,2/6,3482.1949999999997,33255.3,27951.5,est+exact_empty,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,qwen3:4b,4.0B / 4.0B,V2,exp_v1,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-4/6,0/6,,32960.8,26229.2,est+exact_empty,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,qwen3:8b,8.2B / 8.2B,V0,exp_v1,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,4726.7,3845.2,estimated,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,qwen3:8b,8.2B / 8.2B,V1,exp_v1,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,6140.7,5070.7,estimated,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,qwen3:8b,8.2B / 8.2B,V1_resample5,exp_v1,2/6 (33.3%),"[9.7%, 70.0%]",2/3,0/3,'-,1/6,1770.905,29016.0,23674.8,estimated,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,qwen3:8b,8.2B / 8.2B,V2,exp_v1,3/6 (50.0%),"[18.8%, 81.2%]",1/3,2/3,'+1/6,0/6,2582.09,22102.0,16297.5,estimated,"T=0.6, top_p=0.95, max_tok=8192",
+MAIN_C,deepseek-flash,~552B / ~16B,V0,exp_v1,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,6925.3,6011.2,api,"T=0, max_tok=12288",
+MAIN_C,deepseek-flash,~552B / ~16B,V1,exp_v1,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,5635.5,4520.8,api,"T=0, max_tok=12288",
+MAIN_C,deepseek-flash,~552B / ~16B,V1_resample5,exp_v1,1/6 (16.7%),"[3.0%, 56.4%]",1/3,0/3,'-,1/6,6572.5,26287.3,20746.5,api,"T=0.7, max_tok=12288",T differs: V1_rs5=0.7 vs V2=0.0
+MAIN_C,deepseek-flash,~552B / ~16B,V2,exp_v1,3/6 (50.0%),"[18.8%, 81.2%]",1/3,2/3,'+2/6,0/6,4711.94,38402.8,32666.3,api,"T=0, max_tok=12288",T differs: V1_rs5=0.7 vs V2=0.0
+FRONTIER_C,kimi-k3.1-pro,~2.8T / 104B,V0,exp_v1_frontier_scenC,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,8224.8,7249.2,api,"server-fixed thinking (temp/top_p omitted), max_tok=12288",Isolated frontier slice (C only); server-fixed thinking sampling
+FRONTIER_C,kimi-k3.1-pro,~2.8T / 104B,V1,exp_v1_frontier_scenC,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,6562.8,5435.3,api,"server-fixed thinking (temp/top_p omitted), max_tok=12288",Isolated frontier slice (C only); server-fixed thinking sampling
+FRONTIER_C,kimi-k3.1-pro,~2.8T / 104B,V1_resample5,exp_v1_frontier_scenC,0/6 (0.0%),"[0.0%, 39.0%]",0/3,0/3,'-,0/6,,39228.2,33682.0,api,"server-fixed thinking (temp/top_p omitted), max_tok=12288",Isolated frontier slice (C only); server-fixed thinking sampling
+FRONTIER_C,kimi-k3.1-pro,~2.8T / 104B,V2,exp_v1_frontier_scenC,4/6 (66.7%),"[30.0%, 90.3%]",2/3,2/3,'+4/6,0/6,1013.87,46776.7,40749.3,api,"server-fixed thinking (temp/top_p omitted), max_tok=12288",Isolated frontier slice (C only); server-fixed thinking sampling
+PILOT_NON_REASONING,qwen2.5-coder:3b,"3B (pilot, n=1)",V2,pilot_archive,0/1 (MEMORY_EXCEEDED),n=1 (pilot only),0/1,'-,'-,0/1,,7258,0,none,"T=0, max_tok=4096","Excluded from all denominators; fam=ivf_flat, mem=98.082 MB, R=1.0. Confound: strict prose ban + generation gap vs Qwen3."
+PILOT_NON_REASONING,qwen2.5-coder:7b,"7B (pilot, n=1)",V2,pilot_archive,0/1 (RECALL_BELOW_TARGET),n=1 (pilot only),0/1,'-,'-,0/1,,7408,0,none,"T=0, max_tok=4096","Excluded from all denominators; fam=ivf_pq, mem=58.984 MB, R=0.3205. Confound: strict prose ban + generation gap vs Qwen3."
+PILOT_NON_REASONING,qwen2.5-coder:7b,"7B (pilot, n=1)",V2,pilot_archive,0/1 (RECALL_BELOW_TARGET),n=1 (pilot only),'-,0/1,'-,0/1,,6882,0,none,"T=0, max_tok=4096","Excluded from all denominators; fam=ivf_pq, mem=69.719 MB, R=0.411. Confound: strict prose ban + generation gap vs Qwen3."

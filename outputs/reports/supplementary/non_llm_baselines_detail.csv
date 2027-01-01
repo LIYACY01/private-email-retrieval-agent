@@ -1,0 +1,10 @@
+Scenario,Method,QPSRegime,NTrials,ExpectedSuccessRate,TheoreticalHypergeomRate,Bucket,MedianOrLookupFQPS,MeanBestFQPS,MeanBestFQPSNorm,Disclosure
+A,V_const,phase1_default_threads,1,1.0,,SUCCESS,17765.41,,0.6693423415854137,Constant-policy lookup over the frozen Phase 1 Pareto grid.
+A,V_rand5,phase1_default_threads,1000,0.289,0.30373502466525726,Monte Carlo,0.0,6646.05743,0.2504016311758263,Offline Monte Carlo random search over the Phase 1 Pareto grid (same-source candidate set; zero LLM cost). Same-source candidate grid defined by the Phase 1 Pareto sweep.
+A,V_rule,phase1_default_threads,1,1.0,,SUCCESS,17765.41,,0.6693423415854137,post_hoc_expert_heuristic_upper_bound — same-source post-hoc expert heuristic upper bound (not an independent generalization estimate).
+B,V_const,phase1_default_threads,1,1.0,,SUCCESS,25270.87,,1.0,Constant-policy lookup over the frozen Phase 1 Pareto grid.
+B,V_rand5,phase1_default_threads,1000,0.296,0.29618380584645165,Monte Carlo,6068.72,8924.837160000001,0.35316699266784246,Offline Monte Carlo random search over the Phase 1 Pareto grid (same-source candidate set; zero LLM cost). Same-source candidate grid defined by the Phase 1 Pareto sweep.
+B,V_rule,phase1_default_threads,1,1.0,,SUCCESS,25270.87,,1.0,post_hoc_expert_heuristic_upper_bound — same-source post-hoc expert heuristic upper bound (not an independent generalization estimate).
+C,V_const,phase1_default_threads,1,0.0,,MEMORY_EXCEEDED,0.0,,0.0,Constant-policy lookup over the frozen Phase 1 Pareto grid.
+C,V_rand5,phase1_default_threads,1000,0.308,0.29618380584645165,Monte Carlo,0.0,403.28093999999993,0.2564698841919831,Offline Monte Carlo random search over the Phase 1 Pareto grid (same-source candidate set; zero LLM cost). Same-source candidate grid defined by the Phase 1 Pareto sweep.
+C,V_rule,phase1_default_threads,1,1.0,,SUCCESS,1572.43,,1.0,post_hoc_expert_heuristic_upper_bound — same-source post-hoc expert heuristic upper bound (not an independent generalization estimate).

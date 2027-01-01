@@ -178,7 +178,7 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
 - [x] **AC-3（BM25 专项通道有效）**：通道 2 实测 `bm25_hybrid` 在 3k/30k 均达 **`30/30`（100%，0 过滤违规）**，大幅超越纯向量 `exact`（`9/30`）。
 - [x] **AC-4（AST 白名单 + P0-4 防作弊隔离）**：`evaluator.py`、`bridge_worker.py`、`sandbox_ast.py`、`agent_loop.py` 父进程 GT 隔离、Query 重排防缓存、`-1`/重复校验、`omp_threads` 固定与严格 AST 白名单（含禁 I/O 与 `__` 双下划线）已全部通过 95 项单测与 Gate 2 盲审。
 - [x] **AC-5（Agent 闭环 + 非 LLM 基线跑通）**：`V_const` / `V_rand5` / `V_rule` 与 `scripts/run_agent.py`（场景 A/B/C 多模型 `free`/`template` V2 轨迹）及 `src/reporter.py` 报告导出全部跑通，打 Tag `v2-agent`。
-- [ ] **AC-6（受控矩阵冻结与出版级图表导出）**：`T3.2a`（216 格 `exp_v1/`）与 `T3.2b`（24 格 `exp_v1_frontier_scenC/`）已 0 报错冻结；`T3.3` 按严格主矩阵/场景 C 前沿分母隔离、Phase 1/Phase 3 QPS 线程口径拆列、`reasoning_tokens_source` 与采样规范全透传、A4 实宽（6.3 in）Okabe-Ito 配色导出 **4 张数据图（Fig 1 双子图 / Fig 2 三联热力图 / Fig 3 场景 C 16 组失败桶与 Token 经济学 / Fig 4 四级阶梯闭环净增益 + 典型轨迹）+ 3 张正文表（Table 1 / 透视压缩 Table 2 / 场景 C 前沿与非推理预实验 Table 3）+ `supplementary/` 明细 CSV**（方法架构图 Fig A 于 Phase 4 采用 XeLaTeX TikZ 原生矢量绘制）。
+- [x] **AC-6（受控矩阵冻结与出版级图表导出）**：`T3.2a`（216 格 `exp_v1/`）与 `T3.2b`（24 格 `exp_v1_frontier_scenC/`）已 0 报错冻结；`T3.3` 按严格主矩阵/场景 C 前沿分母隔离、Phase 1/Phase 3 QPS 线程口径拆列、`reasoning_tokens_source` 与采样规范全透传、A4 实宽（6.4 in）Okabe-Ito 配色导出 **4 张数据图（Fig 1 双子图 / Fig 2 三联热力图 / Fig 3 场景 C 16 组失败桶与 Token 经济学〔方案 A 正交图例〕 / Fig 4 四级阶梯闭环净增益 + `s43` 轨迹）+ 3 张正文表（Table 1 / 透视压缩 Table 2 / 场景 C 前沿与非推理预实验 Table 3）+ `table2_failure_buckets` + `supplementary/` 4 份明细 CSV**，已通过双视觉盲审、用户设计关卡 4 与 `114 passed` 单测，冻结于 Tag **`v3-exp-frozen`**（方法架构图 Fig A 于 Phase 4 采用 XeLaTeX TikZ 原生矢量绘制）。
 - [ ] **AC-7（文数一致审计）**：Gate 3 独立审查逐项核对期末报告正文数字与 `outputs/` 原始 JSON，零幻觉、零文数不符。
 
 ### 止损与降级触发线

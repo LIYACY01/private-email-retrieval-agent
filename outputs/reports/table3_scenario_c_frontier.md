@@ -1,0 +1,27 @@
+# Table 3 — Scenario C Four-Tier Frontier Comparison (`enron_30k`, `R>=0.85`, `M<=70.0 MB`)
+
+> **Scope**: Strictly Scenario C (`omp_threads=8`). Combines `exp_v1` Scenario C (72 runs across 3 reasoning tiers) with the isolated `exp_v1_frontier_scenC` slice (24 runs, `kimi-k3.1-pro`). **Do not describe the 4-tier ladder as a controlled monotone scaling law**: vendors, model families, decoding regimes (`qwen3` `T=0.6`, `deepseek-flash` `T=0.0/0.7`, `kimi-k3.1-pro` server-fixed), and `n=6` Wilson CIs all differ.
+>
+> **Pilot non-reasoning rows (`PILOT_NON_REASONING`, `n=1`)**: Preserved for historical motivation only and **excluded from all statistical denominators**. `WinFQPSMedian_omp8` reports the median `effective_qps` (`omp_threads=8`) over `SUCCESS` runs only (blank when `0` successes).
+
+| RowKind | Model | ParamsTotalActive | Mode | SourceBatch | Pooled_k_n | Wilson95CI | Free_k_n | Tmpl_k_n | Delta_V2_minus_V1rs5 | Round1PassAt1 | WinFQPSMedian_omp8 | MeanTotalTokens | MeanReasoningTokens | ReasoningSource | SamplingRegime | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| MAIN_C | qwen3:4b | 4.0B / 4.0B | V0 | exp_v1 | 1/6 (16.7%) | [3.0%, 56.4%] | 1/3 | 0/3 | - | 1/6 | 3286.9700 | 5932.8000 | 5073.3000 | estimated | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | qwen3:4b | 4.0B / 4.0B | V1 | exp_v1 | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 7172.8000 | 6109.8000 | estimated | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | qwen3:4b | 4.0B / 4.0B | V1_resample5 | exp_v1 | 4/6 (66.7%) | [30.0%, 90.3%] | 1/3 | 3/3 | - | 2/6 | 3482.1950 | 33255.3000 | 27951.5000 | est+exact_empty | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | qwen3:4b | 4.0B / 4.0B | V2 | exp_v1 | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | -4/6 | 0/6 |  | 32960.8000 | 26229.2000 | est+exact_empty | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | qwen3:8b | 8.2B / 8.2B | V0 | exp_v1 | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 4726.7000 | 3845.2000 | estimated | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | qwen3:8b | 8.2B / 8.2B | V1 | exp_v1 | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 6140.7000 | 5070.7000 | estimated | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | qwen3:8b | 8.2B / 8.2B | V1_resample5 | exp_v1 | 2/6 (33.3%) | [9.7%, 70.0%] | 2/3 | 0/3 | - | 1/6 | 1770.9050 | 29016.0000 | 23674.8000 | estimated | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | qwen3:8b | 8.2B / 8.2B | V2 | exp_v1 | 3/6 (50.0%) | [18.8%, 81.2%] | 1/3 | 2/3 | +1/6 | 0/6 | 2582.0900 | 22102.0000 | 16297.5000 | estimated | T=0.6, top_p=0.95, max_tok=8192 |  |
+| MAIN_C | deepseek-flash | ~552B / ~16B | V0 | exp_v1 | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 6925.3000 | 6011.2000 | api | T=0, max_tok=12288 |  |
+| MAIN_C | deepseek-flash | ~552B / ~16B | V1 | exp_v1 | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 5635.5000 | 4520.8000 | api | T=0, max_tok=12288 |  |
+| MAIN_C | deepseek-flash | ~552B / ~16B | V1_resample5 | exp_v1 | 1/6 (16.7%) | [3.0%, 56.4%] | 1/3 | 0/3 | - | 1/6 | 6572.5000 | 26287.3000 | 20746.5000 | api | T=0.7, max_tok=12288 | T differs: V1_rs5=0.7 vs V2=0.0 |
+| MAIN_C | deepseek-flash | ~552B / ~16B | V2 | exp_v1 | 3/6 (50.0%) | [18.8%, 81.2%] | 1/3 | 2/3 | +2/6 | 0/6 | 4711.9400 | 38402.8000 | 32666.3000 | api | T=0, max_tok=12288 | T differs: V1_rs5=0.7 vs V2=0.0 |
+| FRONTIER_C | kimi-k3.1-pro | ~2.8T / 104B | V0 | exp_v1_frontier_scenC | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 8224.8000 | 7249.2000 | api | server-fixed thinking (temp/top_p omitted), max_tok=12288 | Isolated frontier slice (C only); server-fixed thinking sampling |
+| FRONTIER_C | kimi-k3.1-pro | ~2.8T / 104B | V1 | exp_v1_frontier_scenC | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 6562.8000 | 5435.3000 | api | server-fixed thinking (temp/top_p omitted), max_tok=12288 | Isolated frontier slice (C only); server-fixed thinking sampling |
+| FRONTIER_C | kimi-k3.1-pro | ~2.8T / 104B | V1_resample5 | exp_v1_frontier_scenC | 0/6 (0.0%) | [0.0%, 39.0%] | 0/3 | 0/3 | - | 0/6 |  | 39228.2000 | 33682.0000 | api | server-fixed thinking (temp/top_p omitted), max_tok=12288 | Isolated frontier slice (C only); server-fixed thinking sampling |
+| FRONTIER_C | kimi-k3.1-pro | ~2.8T / 104B | V2 | exp_v1_frontier_scenC | 4/6 (66.7%) | [30.0%, 90.3%] | 2/3 | 2/3 | +4/6 | 0/6 | 1013.8700 | 46776.7000 | 40749.3000 | api | server-fixed thinking (temp/top_p omitted), max_tok=12288 | Isolated frontier slice (C only); server-fixed thinking sampling |
+| PILOT_NON_REASONING | qwen2.5-coder:3b | 3B (pilot, n=1) | V2 | pilot_archive | 0/1 (MEMORY_EXCEEDED) | n=1 (pilot only) | 0/1 | - | - | 0/1 |  | 7258 | 0 | none | T=0, max_tok=4096 | Excluded from all denominators; fam=ivf_flat, mem=98.082 MB, R=1.0. Confound: strict prose ban + generation gap vs Qwen3. |
+| PILOT_NON_REASONING | qwen2.5-coder:7b | 7B (pilot, n=1) | V2 | pilot_archive | 0/1 (RECALL_BELOW_TARGET) | n=1 (pilot only) | 0/1 | - | - | 0/1 |  | 7408 | 0 | none | T=0, max_tok=4096 | Excluded from all denominators; fam=ivf_pq, mem=58.984 MB, R=0.3205. Confound: strict prose ban + generation gap vs Qwen3. |
+| PILOT_NON_REASONING | qwen2.5-coder:7b | 7B (pilot, n=1) | V2 | pilot_archive | 0/1 (RECALL_BELOW_TARGET) | n=1 (pilot only) | - | 0/1 | - | 0/1 |  | 6882 | 0 | none | T=0, max_tok=4096 | Excluded from all denominators; fam=ivf_pq, mem=69.719 MB, R=0.411. Confound: strict prose ban + generation gap vs Qwen3. |
