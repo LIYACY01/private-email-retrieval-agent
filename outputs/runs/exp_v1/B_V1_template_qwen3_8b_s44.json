@@ -1,0 +1,192 @@
+{
+  "scenario_id": "B",
+  "mode": "V1",
+  "codegen_mode": "template",
+  "provider": "ollama_qwen3_8b",
+  "model": "qwen3:8b",
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "max_tokens": 8192,
+  "llm_timeout_s": 300.0,
+  "seed": 44,
+  "constraints": {
+    "n_docs": 30000,
+    "dim": 384,
+    "k": 10,
+    "r_target": 0.92,
+    "m_limit": 150.0,
+    "b_limit": null
+  },
+  "oracle_best_feasible_qps": 25270.87,
+  "rounds_budget": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "prompt_chars": 3030,
+      "history_ledger_rows": 0,
+      "anti_deadlock_triggered": false,
+      "strategy_family": "ivf_pq",
+      "strategy_key": "ivf_pq:{\"m\": 6, \"nbits\": 8, \"nlist\": 100, \"nprobe\": 10}",
+      "response_content": "{\"algorithm\": \"ivf_pq\", \"params\": {\"nlist\": 100, \"m\": 6, \"nbits\": 8, \"nprobe\": 10}, \"reasoning\": \"IVF_PQ balances memory and recall with quantization. m=6 splits dim=384 into 64-d subvectors, nbits=8 reduces memory. nlist=100 and nprobe=10 ensure sufficient cluster coverage for 92% recall@10 while staying within 150MB.\"}",
+      "reasoning_tokens": 7506,
+      "reasoning_tokens_source": "estimated_from_reasoning_field",
+      "reasoning_chars": 25835,
+      "prompt_tokens": 942,
+      "completion_tokens": 7600,
+      "total_tokens": 8542,
+      "finish_reason": "stop",
+      "llm_latency_s": 184.2373,
+      "infra_retries": 0,
+      "parsed_ok": true,
+      "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 100\nPQ_M = 6\nPQ_NBITS = 8\nIVF_NPROBE = 10\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFPQ(quantizer, dim, IVF_NLIST, PQ_M, PQ_NBITS, faiss.METRIC_L2)\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+      "template_decision": {
+        "algorithm": "ivf_pq",
+        "params": {
+          "nlist": 100,
+          "m": 6,
+          "nbits": 8,
+          "nprobe": 10
+        },
+        "reasoning": "IVF_PQ balances memory and recall with quantization. m=6 splits dim=384 into 64-d subvectors, nbits=8 reduces memory. nlist=100 and nprobe=10 ensure sufficient cluster coverage for 92% recall@10 while staying within 150MB."
+      },
+      "eval_ok": true,
+      "eval_status": "OK",
+      "metrics": {
+        "recall_at_10": 0.197,
+        "recall_at_k": 0.197,
+        "serving_peak_wset_mb": 56.434,
+        "base_wset_mb": 48.625,
+        "base_rss_mb": 48.625,
+        "base_peak_wset_mb": 48.625,
+        "after_load_rss_mb": 50.406,
+        "serving_end_rss_mb": 56.434,
+        "build_time_s": 0.857806,
+        "build_peak_wset_mb": 375.469,
+        "effective_qps": 154275.16,
+        "index_disk_mb": 0.923,
+        "serving_wset_delta_mb": 7.809,
+        "serving_peak_delta_mb": 7.809,
+        "load_time_s": 0.020136,
+        "avg_search_s": 0.001296,
+        "thresholds": {
+          "r_target": 0.92,
+          "m_limit": 150.0,
+          "b_limit": null
+        }
+      },
+      "feasible_qps": 0.0,
+      "bucket": "RECALL_BELOW_TARGET",
+      "bucket_detail": "recall_at_10=0.1970 < 0.9200 (-0.7230)",
+      "feedback_sent_to_next_round": null,
+      "is_best_so_far": true
+    }
+  ],
+  "rounds_used": 1,
+  "final_status": "COMPLETED",
+  "final_bucket": "RECALL_BELOW_TARGET",
+  "infra_error": null,
+  "final_best": {
+    "round": 1,
+    "strategy_family": "ivf_pq",
+    "strategy_key": "ivf_pq:{\"m\": 6, \"nbits\": 8, \"nlist\": 100, \"nprobe\": 10}",
+    "template_decision": {
+      "algorithm": "ivf_pq",
+      "params": {
+        "nlist": 100,
+        "m": 6,
+        "nbits": 8,
+        "nprobe": 10
+      },
+      "reasoning": "IVF_PQ balances memory and recall with quantization. m=6 splits dim=384 into 64-d subvectors, nbits=8 reduces memory. nlist=100 and nprobe=10 ensure sufficient cluster coverage for 92% recall@10 while staying within 150MB."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 100\nPQ_M = 6\nPQ_NBITS = 8\nIVF_NPROBE = 10\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFPQ(quantizer, dim, IVF_NLIST, PQ_M, PQ_NBITS, faiss.METRIC_L2)\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "RECALL_BELOW_TARGET",
+    "bucket_detail": "recall_at_10=0.1970 < 0.9200 (-0.7230)",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "recall_at_10": 0.197,
+      "recall_at_k": 0.197,
+      "serving_peak_wset_mb": 56.434,
+      "base_wset_mb": 48.625,
+      "base_rss_mb": 48.625,
+      "base_peak_wset_mb": 48.625,
+      "after_load_rss_mb": 50.406,
+      "serving_end_rss_mb": 56.434,
+      "build_time_s": 0.857806,
+      "build_peak_wset_mb": 375.469,
+      "effective_qps": 154275.16,
+      "index_disk_mb": 0.923,
+      "serving_wset_delta_mb": 7.809,
+      "serving_peak_delta_mb": 7.809,
+      "load_time_s": 0.020136,
+      "avg_search_s": 0.001296,
+      "thresholds": {
+        "r_target": 0.92,
+        "m_limit": 150.0,
+        "b_limit": null
+      }
+    },
+    "feasible_qps_normalized": 0.0
+  },
+  "final_last": {
+    "round": 1,
+    "strategy_family": "ivf_pq",
+    "strategy_key": "ivf_pq:{\"m\": 6, \"nbits\": 8, \"nlist\": 100, \"nprobe\": 10}",
+    "template_decision": {
+      "algorithm": "ivf_pq",
+      "params": {
+        "nlist": 100,
+        "m": 6,
+        "nbits": 8,
+        "nprobe": 10
+      },
+      "reasoning": "IVF_PQ balances memory and recall with quantization. m=6 splits dim=384 into 64-d subvectors, nbits=8 reduces memory. nlist=100 and nprobe=10 ensure sufficient cluster coverage for 92% recall@10 while staying within 150MB."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 100\nPQ_M = 6\nPQ_NBITS = 8\nIVF_NPROBE = 10\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFPQ(quantizer, dim, IVF_NLIST, PQ_M, PQ_NBITS, faiss.METRIC_L2)\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "RECALL_BELOW_TARGET",
+    "bucket_detail": "recall_at_10=0.1970 < 0.9200 (-0.7230)",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "recall_at_10": 0.197,
+      "recall_at_k": 0.197,
+      "serving_peak_wset_mb": 56.434,
+      "base_wset_mb": 48.625,
+      "base_rss_mb": 48.625,
+      "base_peak_wset_mb": 48.625,
+      "after_load_rss_mb": 50.406,
+      "serving_end_rss_mb": 56.434,
+      "build_time_s": 0.857806,
+      "build_peak_wset_mb": 375.469,
+      "effective_qps": 154275.16,
+      "index_disk_mb": 0.923,
+      "serving_wset_delta_mb": 7.809,
+      "serving_peak_delta_mb": 7.809,
+      "load_time_s": 0.020136,
+      "avg_search_s": 0.001296,
+      "thresholds": {
+        "r_target": 0.92,
+        "m_limit": 150.0,
+        "b_limit": null
+      }
+    }
+  },
+  "first_success_round": null,
+  "early_stopped": false,
+  "regressed_after_success": false,
+  "total_prompt_tokens": 942,
+  "total_completion_tokens": 7600,
+  "total_reasoning_tokens": 7506,
+  "reasoning_tokens_sources": [
+    "estimated_from_reasoning_field"
+  ],
+  "total_tokens": 8542,
+  "total_llm_latency_s": 184.2373,
+  "total_infra_retries": 0,
+  "created_at_utc": "2027-01-01T02:46:45.146749+00:00"
+}

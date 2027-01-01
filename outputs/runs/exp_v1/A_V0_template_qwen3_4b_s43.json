@@ -1,0 +1,153 @@
+{
+  "scenario_id": "A",
+  "mode": "V0",
+  "codegen_mode": "template",
+  "provider": "ollama_qwen3_4b",
+  "model": "qwen3:4b",
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "max_tokens": 8192,
+  "llm_timeout_s": 300.0,
+  "seed": 43,
+  "constraints": {
+    "n_docs": 3000,
+    "dim": 384,
+    "k": 10,
+    "r_target": 0.98,
+    "m_limit": 120.0,
+    "b_limit": 0.1
+  },
+  "oracle_best_feasible_qps": 26541.59,
+  "rounds_budget": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "prompt_chars": 2644,
+      "history_ledger_rows": 0,
+      "anti_deadlock_triggered": false,
+      "strategy_family": "ivf_flat",
+      "strategy_key": "ivf_flat:{\"nlist\": 3000, \"nprobe\": 1}",
+      "response_content": "{\"algorithm\": \"ivf_flat\", \"params\": {\"nlist\": 3000, \"nprobe\": 1}, \"reasoning\": \"ivf_flat provides 100% recall with minimal memory (4.4 MB) and fast query time. nlist=3000 ensures full coverage, nprobe=1 balances speed and recall.\"}",
+      "reasoning_tokens": 5482,
+      "reasoning_tokens_source": "estimated_from_reasoning_field",
+      "reasoning_chars": 18148,
+      "prompt_tokens": 754,
+      "completion_tokens": 5552,
+      "total_tokens": 6306,
+      "finish_reason": "stop",
+      "llm_latency_s": 86.1437,
+      "infra_retries": 0,
+      "parsed_ok": true,
+      "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 3000\nIVF_NPROBE = 1\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFFlat(quantizer, dim, IVF_NLIST, faiss.METRIC_L2)\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+      "template_decision": {
+        "algorithm": "ivf_flat",
+        "params": {
+          "nlist": 3000,
+          "nprobe": 1
+        },
+        "reasoning": "ivf_flat provides 100% recall with minimal memory (4.4 MB) and fast query time. nlist=3000 ensures full coverage, nprobe=1 balances speed and recall."
+      },
+      "eval_ok": false,
+      "eval_status": "INVALID_OUTPUT",
+      "metrics": {
+        "serving_peak_wset_mb": 63.641,
+        "build_time_s": 0.036917,
+        "build_peak_wset_mb": 85.406,
+        "effective_qps": 41680.0,
+        "index_disk_mb": 8.835,
+        "thresholds": {
+          "r_target": 0.98,
+          "m_limit": 120.0,
+          "b_limit": 0.1
+        }
+      },
+      "feasible_qps": 0.0,
+      "bucket": "SYNTAX_OR_API_ERROR",
+      "bucket_detail": "execution_error: status=INVALID_OUTPUT; Predicted indices out of range [0, 3000): min=-1, max=2974",
+      "feedback_sent_to_next_round": null,
+      "is_best_so_far": true
+    }
+  ],
+  "rounds_used": 1,
+  "final_status": "COMPLETED",
+  "final_bucket": "SYNTAX_OR_API_ERROR",
+  "infra_error": null,
+  "final_best": {
+    "round": 1,
+    "strategy_family": "ivf_flat",
+    "strategy_key": "ivf_flat:{\"nlist\": 3000, \"nprobe\": 1}",
+    "template_decision": {
+      "algorithm": "ivf_flat",
+      "params": {
+        "nlist": 3000,
+        "nprobe": 1
+      },
+      "reasoning": "ivf_flat provides 100% recall with minimal memory (4.4 MB) and fast query time. nlist=3000 ensures full coverage, nprobe=1 balances speed and recall."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 3000\nIVF_NPROBE = 1\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFFlat(quantizer, dim, IVF_NLIST, faiss.METRIC_L2)\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": false,
+    "eval_status": "INVALID_OUTPUT",
+    "bucket": "SYNTAX_OR_API_ERROR",
+    "bucket_detail": "execution_error: status=INVALID_OUTPUT; Predicted indices out of range [0, 3000): min=-1, max=2974",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "serving_peak_wset_mb": 63.641,
+      "build_time_s": 0.036917,
+      "build_peak_wset_mb": 85.406,
+      "effective_qps": 41680.0,
+      "index_disk_mb": 8.835,
+      "thresholds": {
+        "r_target": 0.98,
+        "m_limit": 120.0,
+        "b_limit": 0.1
+      }
+    },
+    "feasible_qps_normalized": 0.0
+  },
+  "final_last": {
+    "round": 1,
+    "strategy_family": "ivf_flat",
+    "strategy_key": "ivf_flat:{\"nlist\": 3000, \"nprobe\": 1}",
+    "template_decision": {
+      "algorithm": "ivf_flat",
+      "params": {
+        "nlist": 3000,
+        "nprobe": 1
+      },
+      "reasoning": "ivf_flat provides 100% recall with minimal memory (4.4 MB) and fast query time. nlist=3000 ensures full coverage, nprobe=1 balances speed and recall."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 3000\nIVF_NPROBE = 1\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFFlat(quantizer, dim, IVF_NLIST, faiss.METRIC_L2)\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": false,
+    "eval_status": "INVALID_OUTPUT",
+    "bucket": "SYNTAX_OR_API_ERROR",
+    "bucket_detail": "execution_error: status=INVALID_OUTPUT; Predicted indices out of range [0, 3000): min=-1, max=2974",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "serving_peak_wset_mb": 63.641,
+      "build_time_s": 0.036917,
+      "build_peak_wset_mb": 85.406,
+      "effective_qps": 41680.0,
+      "index_disk_mb": 8.835,
+      "thresholds": {
+        "r_target": 0.98,
+        "m_limit": 120.0,
+        "b_limit": 0.1
+      }
+    }
+  },
+  "first_success_round": null,
+  "early_stopped": false,
+  "regressed_after_success": false,
+  "total_prompt_tokens": 754,
+  "total_completion_tokens": 5552,
+  "total_reasoning_tokens": 5482,
+  "reasoning_tokens_sources": [
+    "estimated_from_reasoning_field"
+  ],
+  "total_tokens": 6306,
+  "total_llm_latency_s": 86.1437,
+  "total_infra_retries": 0,
+  "created_at_utc": "2026-12-31T19:52:08.881211+00:00"
+}

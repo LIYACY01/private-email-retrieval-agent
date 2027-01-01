@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 3 推进中（T3.1 已完成 → 待验收后启动 T3.2 全矩阵实验）` ｜ **最新 Git Tag**：`v2-agent` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 3 推进中（T3.2a 216/216 已完成验收 → 待用户验收后进入 T3.2b 场景 C 云端旗舰上限或 T3.3 导出冻结）` ｜ **最新 Git Tag**：`v2-agent` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -97,8 +97,22 @@
     - 账单与分模型耗时：`qwen3:4b` 4 格 `384.6s`（`26,988 tok` / 思考 `22,818`，场景 C `template` 1 轮 `SUCCESS` `FQPS=979.72`）；`qwen3:8b` 4 格 `381.1s`（`19,158 tok` / 思考 `14,974`，场景 A 双模式 `SUCCESS`）；`deepseek-flash` 4 格 `62.9s`（`12,537 tok` / 思考 `8,158`，场景 A 双模式 `SUCCESS`；总计 `58,683 tok` / 思考 `45,950`）；
     - **T3.2 全 216 格实测外推预算**：单本地模型约 `180–216` 轮 → `qwen3:4b` 约 **`4.8–5.8h`**、`qwen3:8b` 约 **`4.5–5.7h`**（双本地合计约 **`9.3–11.5h`**，建议按模型分两次或整夜挂机跑）；云端 `deepseek-flash` 约 **`0.8–1.4h`**（约 `550k–850k` tokens）；
     - 复跑与报表验收：`--pilot --check-status` 精确报 `completed=12/12`；`--pilot --resume` **`1.08s` 跳过 12/12 格（0 次 Ollama 启动）**；喂给 `python -m src.reporter` 导出至 `.local_data/pilot_t3_1_report/`，**`valid_runs=12, excluded_total=0, warnings=0`**，全部 13 个产物（3 图 PNG+PDF、3 表 MD+CSV、`summary.json`）均非空；脱敏扫描新增文件 `0 HITS`。
-- [ ] **T3.2a 运行主实验完整受控矩阵（216 格，落盘 `outputs/runs/exp_v1/`）** — 方案 X：3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档全推理模型 `qwen3:4b / qwen3:8b / deepseek-flash` × `free & template` 双模式 × 3 次重复；保留 `qwen2.5-coder:3b/7b` 预实验对照。
-  - **2027-01-04 硬止损检查点**：检查全矩阵进度与失败桶分布（按 T3.1 实测校准：双本地模型串行挂机约 `9.3–11.5h`、云端约 `0.8–1.4h`），`qwen3:4b` 与 `qwen3:8b` 严格串行卸载运行。
+- [x] **T3.2a 运行主实验完整受控矩阵（216 格，落盘 `outputs/runs/exp_v1/`）** — 方案 X：3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档全推理模型 `qwen3:4b / qwen3:8b / deepseek-flash` × `free & template` 双模式 × 3 次重复；保留 `qwen2.5-coder:3b/7b` 预实验对照。
+  - **执行与验收**（三段自动审查流水线 `--staged --resume`，`exit_code=0`，**全程 `11h03m42s`、`0` 重试**；本地已同步 `216/216` JSON）：
+    - `completed=216/216`｜`INFRA_ERROR=0`｜`CONFIG_ERROR=0`｜`corrupt/invalid=0`｜`non_llm_baselines.json: OK`；两档本地模型切模均正常 `keep_alive=0` 卸载并停服，防休眠正常释放。
+    - 总账单：`3,007,323` tokens（思考 `2,394,245`，占 `79.6%`）；总 `SUCCESS=112/216`（`51.9%`），桶分布：`SUCCESS=112`、`MEMORY_EXCEEDED=41`、`RECALL_BELOW_TARGET=28`、`SUBOPTIMAL_PARAMS=23`、`SYNTAX_OR_API_ERROR=12`。
+  - **三档模型总览与耗时/Token**（单格 `n=3`，汇报精确计数；置信区间与汇总表待 `T3.3` 由 `src/reporter.py` 导出）：
+    - **`deepseek-flash`**（`53m31s`, `748,190` tok / 思考 `561,457`=`75.0%`, `165` 轮, `12` 次截断, `0` 非截断语法错）：**`52/72`（`72.2%`）**｜A `24/24`、B `24/24`、C `4/24`｜`free 26/36`、`template 26/36`｜`V0 12/18`、`V1 12/18`、`V1_resample5 13/18`、`V2 15/18`｜桶：`SUCCESS=52, MEMORY=16, RECALL=3, SYNTAX=1`。
+    - **`qwen3:8b`**（`5h14m44s`, `971,344` tok / 思考 `772,795`=`79.6%`, `177` 轮, **`0` 次截断**, `14` 轮语法错）：**`36/72`（`50.0%`）**｜A `15/24`、B `16/24`、C `5/24`｜`free 19/36`、`template 17/36`｜`V0 5/18`、`V1 4/18`、`V1_resample5 14/18`、`V2 13/18`｜桶：`SUCCESS=36, RECALL=12, MEMORY=12, SUBOPT=10, SYNTAX=2`。
+    - **`qwen3:4b`**（`4h55m28s`, `1,287,789` tok / 思考 `1,059,993`=`82.3%`, `199` 轮, `10` 次截断, `47` 轮非截断语法错）：**`24/72`（`33.3%`）**｜A `10/24`、B `9/24`、C `5/24`｜`free 12/36`、`template 12/36`｜`V0 3/18`、`V1 2/18`、`V1_resample5 12/18`、`V2 7/18`｜桶：`SUCCESS=24, MEMORY=13, RECALL=13, SUBOPT=13, SYNTAX=9`。
+  - **场景 C（`M<=70 MB`）核心对照（`V1_resample5` vs `V2`，单格 `n=3`）**：
+    - `qwen3:4b`：`free` `1/3` vs `0/3`｜`template` `3/3` vs `0/3`（`V0 1/3 / 0/3`, `V1 0/3 / 0/3`）
+    - `qwen3:8b`：`free` `2/3` vs `1/3`｜`template` `0/3` vs `2/3`（`V0 0/3 / 0/3`, `V1 0/3 / 0/3`）
+    - `deepseek-flash`：`free` `1/3` vs `1/3`｜`template` `0/3` vs `2/3`（`V0 0/3 / 0/3`, `V1 0/3 / 0/3`）
+  - **典型案例与口径锚点**（详见 `report/WRITING_NOTES.md` 第 5 节）：
+    - `C_V2_template_qwen3_8b_s42.json`（3 轮 `ivf_sq8`, `R=0.8990`, `66.17 MB`, `QPS=2,588.5`）、`s43`（5 轮 `ivf_sq8`, `R=0.8990`, `66.17 MB`, `QPS=2,582.1`）、`s44`（5 轮 `ivf_sq8`, `R=0.9930`, `66.16 MB`, `SUBOPTIMAL_PARAMS`）；
+    - `C_V2_template_qwen3_4b_s43.json`（5 轮全选 `ivf_sq8`，止步 `70.46 MB` 惜败 `0.46 MB`）与 `C_V1_resample5_template_qwen3_4b_s42..44.json`（均 `regressed_after_success=True`，靠 `best-so-far` 锁盘）；
+    - **测量口径备忘**：`exp_v1` 统一 `omp_threads=8`，勿与 Phase 1 `pareto_*.json` 默认线程的原始 QPS 混比；Stage 1（无 Ollama 散热占用）场景 A `exact` 为 `~61–68k QPS` vs Stages 2/3（Ollama 满载共享散热）`~43–49k QPS`。
 - [ ] **T3.2b 定向补充：场景 C 跨厂商云端旗舰上限（24 格，独立落盘 `outputs/runs/exp_v1_frontier_scenC/`）** — 经 `provider="opencode"` 接入 `kimi-k3.1-pro`（2.8T MoE / 104B 激活，零数据留存 `zdr=True`，`max_tokens=12288`，遵循官方固定思考采样），与主矩阵三档构成四级全公开参数阶梯；须待 `T3.2a` 跑满 `216/216` 停稳后，先过全量 `pytest` + 1 格冒烟验收再放量 24 格（绝不与 `T3.2a` 并发抢 CPU）。
 - [ ] **T3.3 导出全部 300 DPI 核心 3 图 2 表并冻结数据** — 挑出场景 C「专家 vs Agent 轨迹对照」样本；打 Tag **`v3-exp-frozen`**。
 

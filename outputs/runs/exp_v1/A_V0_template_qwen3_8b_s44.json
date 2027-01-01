@@ -1,0 +1,189 @@
+{
+  "scenario_id": "A",
+  "mode": "V0",
+  "codegen_mode": "template",
+  "provider": "ollama_qwen3_8b",
+  "model": "qwen3:8b",
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "max_tokens": 8192,
+  "llm_timeout_s": 300.0,
+  "seed": 44,
+  "constraints": {
+    "n_docs": 3000,
+    "dim": 384,
+    "k": 10,
+    "r_target": 0.98,
+    "m_limit": 120.0,
+    "b_limit": 0.1
+  },
+  "oracle_best_feasible_qps": 26541.59,
+  "rounds_budget": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "prompt_chars": 2644,
+      "history_ledger_rows": 0,
+      "anti_deadlock_triggered": false,
+      "strategy_family": "hnsw",
+      "strategy_key": "hnsw:{\"M\": 16, \"efConstruction\": 100, \"efSearch\": 100}",
+      "response_content": "{\"algorithm\": \"hnsw\", \"params\": {\"M\": 16, \"efConstruction\": 100, \"efSearch\": 100}, \"reasoning\": \"HNSW balances query speed and recall with low memory. M=16 keeps memory under 120MB, efConstruction=100 ensures sufficient training quality, and efSearch=100 provides high recall@10 while meeting build time constraints.\"}",
+      "reasoning_tokens": 1793,
+      "reasoning_tokens_source": "estimated_from_reasoning_field",
+      "reasoning_chars": 6749,
+      "prompt_tokens": 754,
+      "completion_tokens": 1878,
+      "total_tokens": 2632,
+      "finish_reason": "stop",
+      "llm_latency_s": 41.2933,
+      "infra_retries": 0,
+      "parsed_ok": true,
+      "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nHNSW_M = 16\nHNSW_EF_CONSTRUCTION = 100\nHNSW_EF_SEARCH = 100\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    index = faiss.IndexHNSWFlat(dim, HNSW_M, faiss.METRIC_L2)\n    index.hnsw.efConstruction = HNSW_EF_CONSTRUCTION\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.hnsw.efSearch = HNSW_EF_SEARCH\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+      "template_decision": {
+        "algorithm": "hnsw",
+        "params": {
+          "M": 16,
+          "efConstruction": 100,
+          "efSearch": 100
+        },
+        "reasoning": "HNSW balances query speed and recall with low memory. M=16 keeps memory under 120MB, efConstruction=100 ensures sufficient training quality, and efSearch=100 provides high recall@10 while meeting build time constraints."
+      },
+      "eval_ok": true,
+      "eval_status": "OK",
+      "metrics": {
+        "recall_at_10": 0.987,
+        "recall_at_k": 0.987,
+        "serving_peak_wset_mb": 59.094,
+        "base_wset_mb": 48.531,
+        "base_rss_mb": 48.531,
+        "base_peak_wset_mb": 48.531,
+        "after_load_rss_mb": 53.906,
+        "serving_end_rss_mb": 59.094,
+        "build_time_s": 0.269322,
+        "build_peak_wset_mb": 65.039,
+        "effective_qps": 88394.08,
+        "index_disk_mb": 4.8059,
+        "serving_wset_delta_mb": 10.563,
+        "serving_peak_delta_mb": 10.563,
+        "load_time_s": 0.013886,
+        "avg_search_s": 0.002263,
+        "thresholds": {
+          "r_target": 0.98,
+          "m_limit": 120.0,
+          "b_limit": 0.1
+        }
+      },
+      "feasible_qps": 0.0,
+      "bucket": "SUBOPTIMAL_PARAMS",
+      "bucket_detail": "build_time_s=0.2693 > 0.1000 s (+0.1693 s)",
+      "feedback_sent_to_next_round": null,
+      "is_best_so_far": true
+    }
+  ],
+  "rounds_used": 1,
+  "final_status": "COMPLETED",
+  "final_bucket": "SUBOPTIMAL_PARAMS",
+  "infra_error": null,
+  "final_best": {
+    "round": 1,
+    "strategy_family": "hnsw",
+    "strategy_key": "hnsw:{\"M\": 16, \"efConstruction\": 100, \"efSearch\": 100}",
+    "template_decision": {
+      "algorithm": "hnsw",
+      "params": {
+        "M": 16,
+        "efConstruction": 100,
+        "efSearch": 100
+      },
+      "reasoning": "HNSW balances query speed and recall with low memory. M=16 keeps memory under 120MB, efConstruction=100 ensures sufficient training quality, and efSearch=100 provides high recall@10 while meeting build time constraints."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nHNSW_M = 16\nHNSW_EF_CONSTRUCTION = 100\nHNSW_EF_SEARCH = 100\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    index = faiss.IndexHNSWFlat(dim, HNSW_M, faiss.METRIC_L2)\n    index.hnsw.efConstruction = HNSW_EF_CONSTRUCTION\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.hnsw.efSearch = HNSW_EF_SEARCH\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "SUBOPTIMAL_PARAMS",
+    "bucket_detail": "build_time_s=0.2693 > 0.1000 s (+0.1693 s)",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "recall_at_10": 0.987,
+      "recall_at_k": 0.987,
+      "serving_peak_wset_mb": 59.094,
+      "base_wset_mb": 48.531,
+      "base_rss_mb": 48.531,
+      "base_peak_wset_mb": 48.531,
+      "after_load_rss_mb": 53.906,
+      "serving_end_rss_mb": 59.094,
+      "build_time_s": 0.269322,
+      "build_peak_wset_mb": 65.039,
+      "effective_qps": 88394.08,
+      "index_disk_mb": 4.8059,
+      "serving_wset_delta_mb": 10.563,
+      "serving_peak_delta_mb": 10.563,
+      "load_time_s": 0.013886,
+      "avg_search_s": 0.002263,
+      "thresholds": {
+        "r_target": 0.98,
+        "m_limit": 120.0,
+        "b_limit": 0.1
+      }
+    },
+    "feasible_qps_normalized": 0.0
+  },
+  "final_last": {
+    "round": 1,
+    "strategy_family": "hnsw",
+    "strategy_key": "hnsw:{\"M\": 16, \"efConstruction\": 100, \"efSearch\": 100}",
+    "template_decision": {
+      "algorithm": "hnsw",
+      "params": {
+        "M": 16,
+        "efConstruction": 100,
+        "efSearch": 100
+      },
+      "reasoning": "HNSW balances query speed and recall with low memory. M=16 keeps memory under 120MB, efConstruction=100 ensures sufficient training quality, and efSearch=100 provides high recall@10 while meeting build time constraints."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nHNSW_M = 16\nHNSW_EF_CONSTRUCTION = 100\nHNSW_EF_SEARCH = 100\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    index = faiss.IndexHNSWFlat(dim, HNSW_M, faiss.METRIC_L2)\n    index.hnsw.efConstruction = HNSW_EF_CONSTRUCTION\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.hnsw.efSearch = HNSW_EF_SEARCH\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "SUBOPTIMAL_PARAMS",
+    "bucket_detail": "build_time_s=0.2693 > 0.1000 s (+0.1693 s)",
+    "feasible_qps": 0.0,
+    "metrics": {
+      "recall_at_10": 0.987,
+      "recall_at_k": 0.987,
+      "serving_peak_wset_mb": 59.094,
+      "base_wset_mb": 48.531,
+      "base_rss_mb": 48.531,
+      "base_peak_wset_mb": 48.531,
+      "after_load_rss_mb": 53.906,
+      "serving_end_rss_mb": 59.094,
+      "build_time_s": 0.269322,
+      "build_peak_wset_mb": 65.039,
+      "effective_qps": 88394.08,
+      "index_disk_mb": 4.8059,
+      "serving_wset_delta_mb": 10.563,
+      "serving_peak_delta_mb": 10.563,
+      "load_time_s": 0.013886,
+      "avg_search_s": 0.002263,
+      "thresholds": {
+        "r_target": 0.98,
+        "m_limit": 120.0,
+        "b_limit": 0.1
+      }
+    }
+  },
+  "first_success_round": null,
+  "early_stopped": false,
+  "regressed_after_success": false,
+  "total_prompt_tokens": 754,
+  "total_completion_tokens": 1878,
+  "total_reasoning_tokens": 1793,
+  "reasoning_tokens_sources": [
+    "estimated_from_reasoning_field"
+  ],
+  "total_tokens": 2632,
+  "total_llm_latency_s": 41.2933,
+  "total_infra_retries": 0,
+  "created_at_utc": "2027-01-01T00:53:57.575781+00:00"
+}
