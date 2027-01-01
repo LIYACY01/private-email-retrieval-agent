@@ -124,4 +124,17 @@
 2. **参数透明与能力跃迁**：`kimi-k3.1-pro` 官方公开精确总参数（`2.8T`）与激活参数（`104B`），使四档模型按激活算力形成 `4.0B → 8.2B → 16B → 104B`、按总容量形成 `4.0B → 8.2B → 552B → 2.8T` 的清晰阶梯；且在深度多约束系统迭代任务中高于同档 Flash 模型（并避免未公开参数且更易话痨触发 `12,288` 截断的 `kimi-k3.2-flash`）。
 3. **方法学披露**：报告需如实注明“所有模型共享同一套 Prompt、AST 沙箱、双阶段隔离评测与云端 `max_tokens=12,288`；解码采样统一遵循各推理模型官方规范（`qwen3` 固定非贪心 `0.6/0.95`、`kimi-k3.1-pro` 服务端固定思考采样、`deepseek-flash` 控制 `0.0/0.7`）”。
 
+---
+
+## 7. 已锁定的论文图表架构与出版排版铁律（T3.3 双模型盲审定稿）
+
+基于 `dsh` DeepSeek Pro + `agy` Claude Sonnet 5.5（多模态直审预览图）联合盲审与用户拍板，6–8 页中文 XeLaTeX 报告固定采用 **5 图 3 表**（总占 ~2.5–3.0 页）：
+- **Fig A（方法节，XeLaTeX TikZ 原生矢量）**：系统闭环状态机与 AST/双阶段 GT 隔离架构图（不进 `src/reporter.py`）。
+- **Fig 1（实验设置节，2 子图 A + C）**：`enron_3k`（场景 A）与 `enron_30k`（场景 C）基准帕累托前沿，标 Oracle 星标与 `ivf_pq(m=128) > 70 MB` 反转（场景 B HNSW 领先由正文交代）。
+- **Fig 2（结果节，3 联热力图 A / B / C）**：行 = 模型档位 × `free/template`，列 = `V0/V1/V1_rs5/V2`，格内直标 `k/3`；`kimi-k3.1-pro` 仅在场景 C 独立分组，A/B 填斜线 `N/A`。
+- **Fig 3（结果节，仅场景 C 16 组 = 4 档模型 × 4 模式）**：左 16 条水平 100% 堆叠失败桶（`SUCCESS` 贴基线对齐 + hatch）；右对数 X 轴 Token 经济学散点（颜色=模型、形状=模式、边框区分 `api` vs `estimated`）。
+- **Fig 4（结果/讨论高光图，场景 C 四级阶梯 + 典型轨迹）**：左 `V1_rs5` vs `V2` 哑铃图（`-4/6 → +1/6 → +2/6 → +4/6`，附 Wilson 95% CI，**严禁宣称“单调 Scaling Law”**，须披露跨厂/跨采样规范与 `deepseek-flash` 组内 `T=0.0/0.7` 差异）；右 3–4 条逐轮自修正轨迹（由用户设计关卡 4 最终挑定）。
+- **Table 1 / Table 2 / Table 3**：Table 1 保留通道 2 专项；Table 2 仅涵 `exp_v1` 216 格透视汇总（Phase 1 默认线程 QPS 与 Phase 3 `omp_threads=8` QPS 严格拆列，80 格明细归入 `outputs/reports/supplementary/`）；Table 3 专列场景 C 四级模型对比并附 `qwen2.5-coder:3b/7b`（`n=1`）非推理预实验附注行。
+- **排版铁律**：A4 实宽 `6.3–6.5 in`、字号 ≥ 7–8 pt、去图内 `suptitle`（标题放 LaTeX caption）、Okabe-Ito 色盲友好配色 + hatch 纹理、`pdf.fonttype=42` 导出矢量 PDF + 300 DPI PNG、图例一律置数据区外。
+
 

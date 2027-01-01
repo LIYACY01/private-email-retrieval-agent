@@ -118,7 +118,17 @@
   - **验收与账单**：`--check-status` 确认 **`completed=24/24`**｜`missing=0`｜`INFRA_ERROR=0`｜`CONFIG_ERROR=0`｜`corrupt/invalid=0`；`exp_v1/` 仍保持 `216` 文件完好。总账 **`604,755` tokens**（`prompt=74,621`, `completion=530,134`, `reasoning=522,695` = `86.4%`, 全部 `68` 轮 `reasoning_tokens_source="api"`），均速 **`98.4 tok/s`**，按 OpenCode Go 实扣比例估算正赛约 `~$5.56`（含冒烟约 `~$5.92`，占 5h `$12` 上限约半数、月 `$60` 约 `10%`）。
   - **核心结果（单格 `n=3`，汇报精确计数）**：**`4/24`（`16.7%`）**｜桶：`SUCCESS=4, MEMORY_EXCEEDED=19, RECALL_BELOW_TARGET=1, SYNTAX_OR_API_ERROR=0`｜`11/68`（`16.2%`）轮触发 `12,288` 截断、`0` 非截断语法错｜`free`：`V0 0/3, V1 0/3, V1_resample5 0/3, V2 2/3`｜`template`：`V0 0/3, V1 0/3, V1_resample5 0/3, V2 2/3`（注：无反馈 `template` `21/21` 轮 `100%` 盲选 `hnsw` 零截断，`V2 template s44` 因 `3/5` 轮截断失败）。
   - **四级公开参数阶梯闭环净增益（`V2 − V1_resample5`，`n=6` vs `6`）**：`qwen3:4b (4.0B)` **`-4/6`**（`0/6 vs 4/6`）→ `qwen3:8b (8.2B)` **`+1/6`**（`3/6 vs 2/6`）→ `deepseek-flash (552B/16B)` **`+2/6`**（`3/6 vs 1/6`）→ `kimi-k3.1-pro (2.8T/104B)` **`+4/6`**（`4/6 vs 0/6`）；获胜 `FQPS`：`kimi` `1,008.74–1,849.64` vs `deepseek-flash` `4,628.28–6,572.50`。
-- [ ] **T3.3 导出全部 300 DPI 核心 3 图 2 表并冻结数据** — 挑出场景 C「专家 vs Agent 轨迹对照」样本；打 Tag **`v3-exp-frozen`**。
+- [ ] **T3.3 升级 `src/reporter.py`、导出全部出版级 300 DPI PNG + 矢量 PDF 图表与 3 张正文表并完成用户设计关卡 4** → 打 Tag **`v3-exp-frozen`**。
+  - **已拍板的 5 图 3 表清单（双模型独立盲审 `dsh` DeepSeek Pro + `agy` Claude Sonnet 5.5 锁定，详见 `SPEC.md` v1.0.5）**：
+    - **Fig A（方法章节，Phase 4 用 XeLaTeX TikZ 原生绘制，不进 `reporter.py`）**：系统闭环状态机与沙箱/GT 隔离架构图；
+    - **Fig 1（微调，维持 2 子图 A + C）**：通道 1 帕累托前沿（A: 3k QPS–Recall，C: 30k Mem–Recall），修 `R_target` 文字遮挡、加 Oracle 星标与 `ivf_pq(m=128) > 70 MB` 反转标注（场景 B 正文交代）；
+    - **Fig 2（大改，3 联热力图 A / B / C）**：行 = 模型档位 × `free/template`，列 = `V0 / V1 / V1_rs5 / V2`，格内直标 `k/3`（best-so-far）；`kimi-k3.1-pro` 仅在场景 C 独立分组，A/B 格填斜线 `N/A`，非 LLM 基线标注于底栏；
+    - **Fig 3（大改，仅聚焦场景 C 16 组 = 4 档模型 × 4 模式）**：左 16 条水平 100% 堆叠条（`SUCCESS` 贴基线对齐 + Okabe-Ito 配色与 hatch 纹理）；右对数 X 轴 Token 经济学散点（颜色=模型、形状=模式、边框区分 `api` 精确 vs `estimated` 估算来源、箭头连 `V1_rs5 → V2`）；
+    - **Fig 4（新增，场景 C 核心高光图）**：左 4 档公开参数阶梯 `V1_rs5` vs `V2` 哑铃图（`-4/6 → +1/6 → +2/6 → +4/6` 附 Wilson 95% CI，图题严谨不宣称单调 Scaling Law）；右 3–4 条代表性逐轮内存/截断自修正轨迹（**由用户在设计关卡 4 挑刺拍板最终入图轨迹**）；
+    - **Table 1（保留）**：通道 2 关键词/元数据专项（`9/30` vs `30/30`）；
+    - **Table 2（大改，透视压缩，仅 `exp_v1` 216 格）**：按模型×模式聚合（`k/18` + Wilson CI + `round1_success_rate` + `reasoning_tokens_source` + `sampling_regime`），**Phase 1 默认线程非 LLM QPS 与 Phase 3 `omp_threads=8` LLM QPS 严格拆列**，绝不混入 `kimi`；全 80 格明细退入 `outputs/reports/supplementary/` CSV；
+    - **Table 3（新增，仅场景 C 四级前沿表）**：4 档模型（`4.0B → 8.2B → 552B/16B → 2.8T/104B`）× 4 模式 + `V2−V1_rs5` + 参数量/解码规范/`reasoning_source` + 底部独立附注行 `qwen2.5-coder:3b/7b`（`n=1` 非推理预实验对照）。
+  - **`src/reporter.py` 必改 P0/P1 清单**：① 显式多目录加载白名单 + `source_batch` 标签 + 跨批次同键碰撞报错保护（绝不误扫 `t2_4_smoke*`/`pilot_t3_1`）；② 彻底隔离 `ALL (216)` 与 `C_ONLY (96)` 聚合分母（移除混合 240 格 `GLOBAL` 行）；③ 拆列 QPS 线程口径并透传 `reasoning_tokens_source` 与 `sampling_regime`；④ 图上改标 `Success (best-so-far, k/3)` 区分首轮 `round1_success_rate`；⑤ 全图按 A4 正文实宽 `6.3–6.5 in`、字号 ≥ 7–8 pt、去图内 `suptitle`、Okabe-Ito 色盲友好配色 + hatch + `pdf.fonttype=42` 导出 300 DPI PNG + 矢量 PDF；⑥ 更新单测并由 `agy` Claude Sonnet 5.5 对实出 4 张 PNG 做视觉终审。
 
 ---
 

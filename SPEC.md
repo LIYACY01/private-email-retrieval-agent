@@ -1,6 +1,6 @@
-# SPEC.md (v1.0.4) — 私有邮件检索系统 Agent（任务 4.1）
+# SPEC.md (v1.0.5) — 私有邮件检索系统 Agent（任务 4.1）
 
-> **状态**：`v1.0.4（在保持方案 X 216 格全推理主矩阵 100% 冻结不变的基础上，新增独立隔离的「场景 C 云端旗舰上限补充切片」：经 OpenCode Go OpenAI 兼容接口接入月之暗面 kimi-k3.1-pro，构成 4.0B → 8.2B → 552B(16B active) → 2.8T(104B active) 四级公开参数阶梯，结果落盘 outputs/runs/exp_v1_frontier_scenC/，不污染主矩阵）`。
+> **状态**：`v1.0.5（T3.2a 216 格主矩阵与 T3.2b 24 格场景 C kimi-k3.1-pro 前沿切片已全部 0 报错冻结；结合双模型独立盲审与视觉规范锁定 T3.3 出版级 5 图 3 表契约：Fig A XeLaTeX TikZ 架构图 + Fig 1 双子图帕累托 + Fig 2 三联达标率热力图 + Fig 3 场景 C 失败桶与 Token 经济学 + Fig 4 四级阶梯闭环净增益与轨迹对照，以及 Table 1 / 透视压缩 Table 2 / 独立场景 C 前沿 Table 3，全图采用 A4 实宽 6.3 in、Okabe-Ito 配色、矢量 PDF + 300 DPI PNG 与严格主/前沿分母隔离）`。
 > **对应课程要求**：《机器学习理论》期末报告任务 4.1（截止 **2027-01-12**；核心算法设计或分析 ≥ 5 页；提交 Word/PDF + 完整可复现代码）。
 
 ---
@@ -178,7 +178,7 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
 - [x] **AC-3（BM25 专项通道有效）**：通道 2 实测 `bm25_hybrid` 在 3k/30k 均达 **`30/30`（100%，0 过滤违规）**，大幅超越纯向量 `exact`（`9/30`）。
 - [x] **AC-4（AST 白名单 + P0-4 防作弊隔离）**：`evaluator.py`、`bridge_worker.py`、`sandbox_ast.py`、`agent_loop.py` 父进程 GT 隔离、Query 重排防缓存、`-1`/重复校验、`omp_threads` 固定与严格 AST 白名单（含禁 I/O 与 `__` 双下划线）已全部通过 95 项单测与 Gate 2 盲审。
 - [x] **AC-5（Agent 闭环 + 非 LLM 基线跑通）**：`V_const` / `V_rand5` / `V_rule` 与 `scripts/run_agent.py`（场景 A/B/C 多模型 `free`/`template` V2 轨迹）及 `src/reporter.py` 报告导出全部跑通，打 Tag `v2-agent`。
-- [ ] **AC-6（受控矩阵冻结）**：完成全矩阵（含 `V1-resample×5` 等预算对照）并冻结 `outputs/runs/` 与 300 DPI 核心 3 图 2 表（并列汇报 `pass@1`/`pass@3`/`pass^3`、`final_best`/`final_last` 与负结果）。
+- [ ] **AC-6（受控矩阵冻结与出版级图表导出）**：`T3.2a`（216 格 `exp_v1/`）与 `T3.2b`（24 格 `exp_v1_frontier_scenC/`）已 0 报错冻结；`T3.3` 按严格主矩阵/场景 C 前沿分母隔离、Phase 1/Phase 3 QPS 线程口径拆列、`reasoning_tokens_source` 与采样规范全透传、A4 实宽（6.3 in）Okabe-Ito 配色导出 **4 张数据图（Fig 1 双子图 / Fig 2 三联热力图 / Fig 3 场景 C 16 组失败桶与 Token 经济学 / Fig 4 四级阶梯闭环净增益 + 典型轨迹）+ 3 张正文表（Table 1 / 透视压缩 Table 2 / 场景 C 前沿与非推理预实验 Table 3）+ `supplementary/` 明细 CSV**（方法架构图 Fig A 于 Phase 4 采用 XeLaTeX TikZ 原生矢量绘制）。
 - [ ] **AC-7（文数一致审计）**：Gate 3 独立审查逐项核对期末报告正文数字与 `outputs/` 原始 JSON，零幻觉、零文数不符。
 
 ### 止损与降级触发线
