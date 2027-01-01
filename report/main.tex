@@ -1,0 +1,1020 @@
+\documentclass[a4paper,10pt]{ctexart}
+
+% ---------- Page geometry & typography ----------
+\usepackage[a4paper,top=1.9cm,bottom=1.9cm,left=1.6cm,right=1.6cm,columnsep=0.58cm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,multirow,array,colortbl}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{cite}
+\usepackage[colorlinks=true,linkcolor=navy,citecolor=navy,urlcolor=navy]{hyperref}
+\emergencystretch=2em
+
+% ---------- Okabe-Ito inspired academic palette ----------
+\definecolor{navy}{HTML}{004B87}
+\definecolor{blueoi}{HTML}{0072B2}
+\definecolor{tealoi}{HTML}{009E73}
+\definecolor{vermilion}{HTML}{D55E00}
+\definecolor{amberoi}{HTML}{E69F00}
+\definecolor{purpleoi}{HTML}{CC79A7}
+\definecolor{slate}{HTML}{4A5568}
+\definecolor{softbg}{HTML}{F4F7FA}
+\definecolor{softwarn}{HTML}{FFF5F0}
+\definecolor{softok}{HTML}{EFFAF5}
+\definecolor{codebg}{HTML}{F8FAFC}
+\definecolor{rulegray}{HTML}{CBD5E1}
+
+% ---------- Author metadata (PII-safe dual build) ----------
+\ifdefined\usepersonalauthor
+  \IfFileExists{author_local.tex}{%
+    \input{author_local.tex}%
+  }{%
+    \newcommand{\AuthorName}{（匿名提交版）}%
+    \newcommand{\AuthorID}{（本地未配置）}%
+    \newcommand{\AuthorDept}{数学学院}%
+  }
+\else
+  \newcommand{\AuthorName}{（公开匿名版）}
+  \newcommand{\AuthorID}{N/A}
+  \newcommand{\AuthorDept}{数学学院}
+\fi
+
+% ---------- Section & caption styling ----------
+\titleformat{\section}{\large\bfseries\color{navy}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{black}}{\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{slate}}{\thesubsubsection}{0.4em}{}
+\titlespacing*{\section}{0pt}{8pt plus 2pt minus 2pt}{4pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{6pt plus 1pt minus 1pt}{3pt plus 1pt}
+\titlespacing*{\subsubsection}{0pt}{4pt plus 1pt}{2pt}
+
+\captionsetup{font={small},labelfont={bf,color=navy},skip=4pt}
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{1.5pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
+\setlength{\abovedisplayskip}{5pt plus 1pt minus 1pt}
+\setlength{\belowdisplayskip}{5pt plus 1pt minus 1pt}
+
+% ---------- Listings styling ----------
+\lstdefinestyle{pycode}{
+  language=Python,
+  basicstyle=\ttfamily\fontsize{6.6pt}{7.9pt}\selectfont,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{rulegray},
+  keywordstyle=\color{navy}\bfseries,
+  commentstyle=\color{slate},
+  stringstyle=\color{tealoi},
+  numbers=left,
+  numberstyle=\tiny\color{slate},
+  numbersep=4pt,
+  breaklines=true,
+  breakatwhitespace=true,
+  showstringspaces=false,
+  tabsize=4,
+  xleftmargin=9pt,
+  framexleftmargin=7pt,
+  aboveskip=3pt,
+  belowskip=3pt
+}
+\lstset{style=pycode}
+
+% ---------- Header & footer ----------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{slate}《机器学习：数学理论与应用》期末实验报告}
+\fancyhead[R]{\footnotesize\color{slate}资源受限私有邮件检索系统 Agent}
+\fancyfoot[C]{\footnotesize\color{slate}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{rulegray}\leaders\hrule height \headrulewidth\hfill}}
+
+% ---------- Convenience macros ----------
+\newcommand{\code}[1]{{\footnotesize\ttfamily\def\_{\textunderscore\allowbreak}#1}}
+\pdfstringdefDisableCommands{\def\code#1{#1}}
+\newcommand{\FQPS}{\mathrm{FeasibleQPS}}
+
+\begin{document}
+
+% =====================================================================
+% FRONT MATTER PAGE 1: COVER (Single column, no page number)
+% =====================================================================
+\begin{titlepage}
+\thispagestyle{empty}
+\centering
+\vspace*{1.6cm}
+{\large\bfseries\color{navy} 南\quad 京\quad 大\quad 学}\\[0.35cm]
+{\normalsize\color{slate} 《机器学习：数学理论与应用》课程期末实验报告}\\[0.6cm]
+\noindent\rule{0.88\textwidth}{1.6pt}\\[0.12cm]
+\noindent\rule{0.88\textwidth}{0.5pt}
+
+\vspace{2.2cm}
+{\LARGE\bfseries\color{black} 面向资源受限私有邮件检索的闭环自适应 Agent：}\\[0.45cm]
+{\Large\bfseries\color{navy} 算法选型、隔离评测与反馈增益边界}\\[0.9cm]
+{\normalsize\color{slate} 任务 4.1：私有邮件检索系统 Agent 的数学机制、隔离沙箱与受控端云实证}
+
+\vspace{2.8cm}
+\renewcommand{\arraystretch}{1.55}
+\begin{tabular}{>{\bfseries\color{navy}}r l}
+  \toprule[1pt]
+  课题方向： & 拓展与开发类（任务 4.1：数据检索系统 Agent） \\
+  姓\qquad 名： & \AuthorName \\
+  学\qquad 号： & \AuthorID \\
+  所属院系： & \AuthorDept \\
+  实验快照： & CMU Enron 冻结基准（Tag \code{v3-exp-frozen}，240 局零报错） \\
+  完成日期： & 2027 年 1 月 \\
+  \bottomrule[1pt]
+\end{tabular}
+
+\vfill
+{\small\color{slate} 说明：本报告全部实验数据与图表均冻结于独立 GPU 实验主机实测结果；正文按规范隔离主矩阵与前沿切片分母，未包含原始邮件正文或私有凭证。}
+\vspace*{0.8cm}
+\end{titlepage}
+
+% =====================================================================
+% FRONT MATTER PAGE 2: PREFACE & ABSTRACT (Single column, Roman I)
+% =====================================================================
+\clearpage
+\pagenumbering{Roman}
+\setcounter{page}{1}
+
+\begin{center}
+  {\Large\bfseries\color{navy} 摘\quad 要}
+\end{center}
+\vspace{2pt}
+
+在企业或个人私有邮件归档检索场景中，原始正文严禁上传至公有云端，而本地终端同时面临召回精度、在线常驻内存与离线建库耗时的强约束冲突。现有基于大语言模型（LLM）的代码生成与工具调用方案通常直接套用单一默认索引，缺乏对高维嵌入几何特征的定量诊断，也少有防作弊的操作系统级内存评测，因而难以界定“轻量专家规则已足够”与“必须引入闭环自修正 Agent”之间的能力边界。
+
+针对课程任务 4.1，本文设计并实现了一套零原文上云的纯 Python 私有邮件检索系统 Agent，并在 CMU Enron 邮件语料（去重冻结为 3,000 与 30,000 封两档快照，384 维 \code{bge-small-en-v1.5} 单位归一化嵌入）上开展系统机制分析与 240 局受控实验。主要工作与发现如下：（1）\textbf{向量几何与索引增补机制}：主成分分析（PCA）表明 Enron 语义向量需 211--217 维才覆盖 90\% 累计方差，高内生维度导致传统乘积量化（\code{IVF-PQ}）在低子空间数下召回塌方，而在 $m=128$ 时运行时查找表反而把在线峰值内存推高至 82.76\,MB；本文据此引入 8-bit 标量量化（\code{IVF-SQ8}），实现磁盘更大（11.41\,MB vs.\ 4.45\,MB）但在线工作集内存反低 17.89\,MB（64.87\,MB）的反直觉帕累托破局。（2）\textbf{防作弊隔离评测与闭环架构}：提出 Stage A 离线建库与 Stage B 在线服务双阶段独立子进程架构，结构性禁止 Stage B 访问原始向量与真值（由父进程独立计分），结合严格 AST 白名单、\code{metric-only} 无泄底反馈、\code{1D} 无状态滚动账本及 \code{best-so-far} 交付策略，将无反馈重采样高达 22.2\%--50.0\% 的性能回退率压降至 0\%。（3）\textbf{端云四级参数阶梯与反馈增益边界}：跨 4.0B 至 2.8T 公开参数阶梯的受控对照表明，常规场景（A、B）下云端模型单轮即 48/48 饱和且轻量规则足够；在严苛内存场景 C（$\le 70.0$\,MB）下，闭环净增益 $\Delta = V_2 - V_1\text{-resample}\times 5$ 随推理容量呈现由负转正的变化（$-4/6 \to +1/6 \to +2/6 \to +4/6$），其中消费级 8\,GB 显卡运行的本地 \code{qwen3:8b} 依托特化 Harness 追平云端 \code{deepseek-flash} 的场景 C 达标率（均 3/6）。全文严格隔离主矩阵（216 局）与场景 C 前沿切片（24 局）分母，并定量剖析本地移动显卡 256\,GB/s 显存带宽对单路解码延迟的物理约束。
+
+\vspace{4pt}
+\noindent\textbf{\color{navy} 关键词：}私有邮件检索；近似最近邻搜索；标量量化；闭环智能体；双阶段隔离评测；测试时推理
+
+\vspace{14pt}
+\noindent\rule{\textwidth}{0.6pt}
+\vspace{8pt}
+
+\begin{center}
+  {\Large\bfseries\color{navy} 前\quad 言}
+\end{center}
+\vspace{2pt}
+
+本报告完成于《机器学习：数学理论与应用》课程期末，选题对应题单“拓展与开发”模块第 1 题——开发端到端数据检索系统 Agent。在实际推进中，本项目并未止步于“调用大模型拼装现成检索引擎”，而是遵循“提出假设 $\to$ 实测撞墙 $\to$ 数学/系统归因 $\to$ 架构修正”的实证路径，先后经历了三次关键转折：
+
+\begin{enumerate}
+  \item \textbf{从理论直觉到几何反证（为何增补 \code{IVF-SQ8}）}：初版引擎池仅含 \code{Exact}、\code{HNSW}、\code{IVF-Flat}、\code{IVF-PQ} 与 \code{BM25 Hybrid}。按教科书直觉，严苛内存场景应由极限压缩的 \code{IVF-PQ} 胜出；但实测中 \code{IVF-PQ} 几乎全线未过召回线。回查数据集 PCA 特征谱后，发现 384 维文本向量的 90\% 内生维度高达 217 维，子空间量化误差不可控，这才推导出引入 \code{IVF-SQ8} 的必要性，并意外观测到“磁盘体积更大、在线内存更低”的反转现象。
+  \item \textbf{从非推理代码模型到全推理梯队（为何舍弃 \code{qwen2.5-coder}）}：初版离线本地大脑选用了代码专精的 \code{qwen2.5-coder:3b/7b}，但在严格禁散文的格式契约下，该系列陷入同算法族局部调参死循环、从未触发跨家族切换。切换至具备独立思考通道的 \code{qwen3:4b/8b} 并攻克四项本地推理部署坑后，8\,GB 消费级显卡才真正跑通跨家族自修正闭环。
+  \item \textbf{从盲目比胜率到防作弊受控评测}：在评测中我们排除了 Python \code{tracemalloc} 的 C++ 堆盲区、建库峰值掩盖在线内存的进程污染、真值泄露与多轮缓存作弊，并引入等预算无反馈重采样（\code{V1\_rs5}）与零成本非 LLM 基线，剥离出“反馈闭环本身”的真实增量。
+\end{enumerate}
+
+\textbf{阅读导引}：第 1 章界定问题与四项研究问题；第 2 章从向量几何出发系统剖析六类检索引擎的原理、优缺点及增补 \code{IVF-SQ8} 的数学动因；第 3 章详述闭环 Agent 架构与安全隔离实现；第 4 章交代冻结基准、模型阶梯选型演进与完整评测指标体系；第 5 章给出双通道验证、主矩阵消融、场景 C 逐轮案例测试及硬件带宽物理归因；第 6 章集中披露局限性与结论；附录提供核心安全与算法代码精选及一键复现指南。
+
+% =====================================================================
+% FRONT MATTER PAGE 3: TABLE OF CONTENTS (Single column, Roman II)
+% =====================================================================
+\clearpage
+\setcounter{tocdepth}{2}
+\renewcommand{\contentsname}{\centerline{\Large\bfseries\color{navy} 目\quad 录}}
+\tableofcontents
+
+% =====================================================================
+% MAIN BODY: 10 PAGES, TWO-COLUMN (Arabic 1..10)
+% =====================================================================
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+\twocolumn
+
+% ---------------------------------------------------------------------
+\section{引言与问题定义}
+\label{sec:intro}
+
+企业级与个人私有邮件归档同时包含自然语言语义（主题讨论、历史往来）与精确结构化线索（工单编号、发件人、日期区间）。将原始邮件正文交由云端大模型处理会直接触发数据合规与隐私泄露风险；然而若完全退回本地消费级终端（如单张 8\,GB 显存笔记本显卡与受限常驻内存），检索系统又必须在\textbf{召回精度（Recall@10）}、\textbf{在线峰值内存（MB）}、\textbf{离线建库耗时（s）}与\textbf{批查询吞吐（QPS）}四个相互冲突的维度之间做出艰难权衡。
+
+面向给定数据集与硬约束，手工枚举全部近似最近邻（ANN）索引结构与超参组合费时费力；而直接让大模型“一把写完检索程序”在真实硬件约束下极易失效——模型既看不到数据分布的内在几何结构，也不知道自己写出的索引在 C++ 底层究竟占用了多少操作系统内存。为此，本文围绕任务 4.1 构建了一套“本地体检 $\to$ 策略路由/写码 $\to$ 隔离子进程实测 $\to$ 纯指标反馈自修正 $\to$ 图文汇报”的纯 Python 闭环 Agent，并聚焦以下四个核心研究问题：
+
+\begin{itemize}
+  \item \textbf{RQ1（几何与算法）}：高维文本嵌入的内生维度如何决定各类 ANN 索引的失效边界？为何传统乘积量化在 Enron 语料上失效而 8-bit 标量量化能够破局？
+  \item \textbf{RQ2（评测与隔离）}：如何消除 C++ 堆内存盲区、建库尖峰混叠、真值泄露与无反馈抽奖红利，客观度量检索 Agent 的真实闭环收益？
+  \item \textbf{RQ3（模型与闭环边界）}：在严苛内存约束下，从 4B 本地推理模型到 2.8T 云端旗舰，多轮反馈闭环（\code{V2}）相对等预算独立重采样（\code{V1\_rs5}）的净增益如何演化？
+  \item \textbf{RQ4（接口解耦）}：将“自由编写 FAISS 代码（\code{free}）”降维为“结构化参数路由（\code{template}）”能否稳定消除语法损耗？本地推理慢于云端的物理本质是什么？
+\end{itemize}
+
+本文的核心贡献概括为三点：（1）通过 PCA 谱分析与双阶段内存隔离，实证揭示高内生维度下 \code{IVF-SQ8} 相对 \code{IVF-PQ} 的在线内存反转，构建 6 引擎基准与 70.0\,MB 隔离带；（2）设计兼具 AST 白名单、父子进程真值隔离、\code{1D} 滚动账本与 \code{best-so-far} 防回退机制的纯 Python 闭环 Agent，并公开 4 项本地推理部署工程陷阱；（3）完成 216 格主矩阵与 24 格场景 C 跨厂旗舰切片的零报错受控实验，给出区分常规场景与极限约束场景的诚实能力边界。
+
+% ---------------------------------------------------------------------
+\section{向量几何诊断与六类检索引擎原理}
+\label{sec:geometry_engines}
+
+\subsection{文本嵌入机制与 PCA 内生维度诊断}
+\label{subsec:pca}
+
+为兼顾本地隐私与消费级显卡推理速度，本文采用预训练双塔编码器 \code{BAAI/bge-small-en-v1.5}~\cite{xiao2024bge}（BERT-small 架构，12 层，384 维输出，最大截断 512 tokens），在 RTX 4060 移动版上以 FP16 精度完成批量编码（30,225 条文本耗时 53.76\,s，吞吐 562.3 封/s，峰值显存 1,298.1\,MB），导出为 \code{float32} 向量并强制执行 $L_2$ 单位球面归一化 $\|x\|_2 = 1$。在单位超球面 $\mathbb{S}^{d-1}$ 上，任意两向量 $x, y$ 的欧氏距离平方与余弦相似度满足严格单调等价关系：
+\begin{equation}
+  \|x - y\|_2^2 = \|x\|_2^2 + \|y\|_2^2 - 2\langle x, y\rangle = 2 - 2\cos(x, y).
+  \label{eq:l2_cos}
+\end{equation}
+式~\eqref{eq:l2_cos} 保证全部五个 FAISS 向量引擎可统一使用 \code{METRIC\_L2} 底层 SIMD 算子加速，对外汇报时无损换算 $\cos = 1 - d_{L_2}^2/2$，避免不同索引因内积与欧氏度量混用而引入排序偏差。
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../outputs/figures/profiler/enron_30k_pca_cumvar.png}
+  \caption{\code{enron\_30k} 嵌入向量（$d=384$）的 PCA 累计解释方差曲线。前 16 与 64 主成分仅分别解释 33.63\% 与 60.65\% 方差，达到 90\% 需 217 维，表明语义信息分散于高维空间而非低维流形。}
+  \label{fig:pca}
+\end{figure}
+
+在选定索引算法前，确定性体检器 \code{profiler.py} 对抽样向量矩阵 $X \in \mathbb{R}^{n \times d}$（$n=\min(N,5000)$）去中心化后计算协方差矩阵特征值 $\lambda_1 \ge \dots \ge \lambda_d \ge 0$，定义 90\% 能量内生维度为：
+\begin{equation}
+  d_{90} = \min\left\{r \in \{1,\dots,d\} \,\middle|\, \frac{\sum_{j=1}^{r}\lambda_j}{\sum_{j=1}^{d}\lambda_j} \ge 0.90 \right\}.
+  \label{eq:pca_dim}
+\end{equation}
+图~\ref{fig:pca} 给出 \code{enron\_30k} 的累计方差谱：前 16 个主成分仅保留 33.63\% 能量，前 64 维仅保留 60.65\%，按式~\eqref{eq:pca_dim} 测得的 $d_{90}$ 高达 \textbf{217 维}（\code{enron\_3k} 为 211 维）。同时，随机成对余弦相似度中位数达 0.6543（标准差 0.0732），呈现典型的预训练句向量各向异性（Anisotropy）与高维弥散特征。这一几何诊断直接预警：\textbf{任何寄希望于大幅线性降维或粗粒度低维子空间聚类的压缩方法，都将付出惨重的召回率代价。}
+
+\begin{figure*}[t]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+    font=\scriptsize,
+    box/.style={draw=navy!70,rounded corners=3pt,fill=softbg,minimum width=2.85cm,minimum height=2.25cm,align=center,line width=0.7pt},
+    hdr/.style={fill=navy,text=white,font=\scriptsize\bfseries,minimum width=2.85cm,minimum height=0.42cm,align=center},
+    pt/.style={circle,fill=blueoi,inner sep=1.1pt},
+    qpt/.style={star,star points=5,star point ratio=2.2,fill=vermilion,inner sep=1.1pt}
+  ]
+  % Panel 1: Exact
+  \node[box] (b1) at (0,0) {};
+  \node[hdr,anchor=north] at (b1.north) {1. Exact Flat};
+  \begin{scope}[shift={(0,-0.15)}]
+    \node[qpt] (q1) at (-0.75,0.2) {};
+    \foreach \x/\y in {0.4/0.45,0.75/0.1,0.3/-0.35,-0.15/0.55,-0.2/-0.45,0.85/-0.4} {
+      \node[pt] (p) at (\x,\y) {};
+      \draw[slate!65,densely dashed,line width=0.45pt] (q1) -- (p);
+    }
+    \node[below,font=\tiny\color{slate}] at (0,-0.68) {全量 $O(Nd)$ 精确扫描};
+  \end{scope}
+
+  % Panel 2: HNSW
+  \node[box,right=0.20cm of b1] (b2) {};
+  \node[hdr,anchor=north] at (b2.north) {2. HNSW 图索引};
+  \begin{scope}[shift={(3.05,-0.15)}]
+    \draw[slate!45,fill=white] (-1.05,0.22) -- (-0.65,0.58) -- (1.05,0.58) -- (0.65,0.22) -- cycle;
+    \draw[slate!45,fill=white] (-1.05,-0.38) -- (-0.65,-0.02) -- (1.05,-0.02) -- (0.65,-0.38) -- cycle;
+    \node[qpt] (h0) at (-0.65,0.4) {};
+    \node[pt] (h1) at (0.45,0.4) {};
+    \node[pt] (l1) at (0.45,-0.18) {};
+    \node[pt] (l2) at (0.05,-0.26) {};
+    \node[pt,fill=tealoi] (l3) at (0.72,-0.12) {};
+    \draw[-{Stealth[length=3pt]},vermilion,line width=0.7pt] (h0) -- (h1);
+    \draw[-{Stealth[length=3pt]},vermilion,line width=0.7pt] (h1) -- (l1);
+    \draw[-{Stealth[length=3pt]},tealoi,line width=0.7pt] (l1) -- (l3);
+    \draw[slate!60,line width=0.4pt] (l2) -- (l1) (l2) -- (l3);
+    \node[below,font=\tiny\color{slate}] at (0,-0.68) {高层长跳 $\to$ 底层贪婪精搜};
+  \end{scope}
+
+  % Panel 3: IVF-Flat
+  \node[box,right=0.20cm of b2] (b3) {};
+  \node[hdr,anchor=north] at (b3.north) {3. IVF-Flat 倒排};
+  \begin{scope}[shift={(6.10,-0.15)}]
+    \draw[slate!55,line width=0.5pt] (-1.05,-0.45) rectangle (1.05,0.55);
+    \draw[slate!55,line width=0.5pt] (-0.1,0.55) -- (0.15,-0.45);
+    \draw[slate!55,line width=0.5pt] (-1.05,0.05) -- (0.02,0.05);
+    \draw[slate!55,line width=0.5pt] (0.02,0.05) -- (1.05,0.22);
+    \fill[blueoi!18] (0.02,0.05) -- (-0.1,0.55) -- (1.05,0.55) -- (1.05,0.22) -- cycle;
+    \node[qpt] at (0.45,0.34) {};
+    \node[pt] at (0.25,0.42) {}; \node[pt] at (0.75,0.36) {}; \node[pt] at (-0.6,0.3) {}; \node[pt] at (-0.5,-0.25) {};
+    \node[below,font=\tiny\color{slate}] at (0,-0.68) {仅查最近 \texttt{nprobe} 原桶};
+  \end{scope}
+
+  % Panel 4: IVF-PQ
+  \node[box,right=0.20cm of b3] (b4) {};
+  \node[hdr,anchor=north] at (b4.north) {4. IVF-PQ 乘积量化};
+  \begin{scope}[shift={(9.15,-0.15)}]
+    \foreach \i/\col in {0/blueoi,1/amberoi,2/purpleoi,3/tealoi} {
+      \draw[\col,fill=\col!20] (-1.02+\i*0.52,0.22) rectangle (-0.56+\i*0.52,0.48);
+      \node[font=\tiny] at (-0.79+\i*0.52,0.35) {$s_{\i}$};
+      \draw[-{Stealth[length=2.5pt]},slate] (-0.79+\i*0.52,0.22) -- (-0.79+\i*0.52,-0.02);
+      \draw[slate!70,fill=white] (-1.02+\i*0.52,-0.32) rectangle (-0.56+\i*0.52,-0.04);
+      \node[font=\tiny] at (-0.79+\i*0.52,-0.18) {$c_{\i}$};
+    }
+    \node[below,font=\tiny\color{slate}] at (0,-0.68) {切 $m$ 段查码本（高维失真）};
+  \end{scope}
+
+  % Panel 5: IVF-SQ8
+  \node[box,right=0.20cm of b4] (b5) {};
+  \node[hdr,anchor=north] at (b5.north) {5. IVF-SQ8 标量量化};
+  \begin{scope}[shift={(12.20,-0.15)}]
+    \draw[navy,fill=white] (-1.12,0.24) rectangle (1.12,0.48);
+    \node[font=\tiny] at (0,0.36) {\texttt{float32} ($384\times 4$ B)};
+    \draw[-{Stealth[length=3pt]},tealoi,line width=0.8pt] (0,0.24) -- (0,-0.02);
+    \node[right,font=\tiny\color{tealoi}] at (0.04,0.11) {逐维映射};
+    \draw[tealoi,fill=softok] (-1.12,-0.32) rectangle (1.12,-0.04);
+    \node[font=\tiny\bfseries] at (0,-0.18) {\texttt{uint8} ($384\times 1$ B, 4$\times$)};
+    \node[below,font=\tiny\color{slate}] at (0,-0.68) {无码本表，低内存保真};
+  \end{scope}
+
+  % Panel 6: BM25 Hybrid
+  \node[box,right=0.20cm of b5] (b6) {};
+  \node[hdr,anchor=north] at (b6.north) {6. BM25+RRF 混合};
+  \begin{scope}[shift={(15.25,-0.15)}]
+    \node[draw=blueoi,fill=blueoi!12,rounded corners=2pt,font=\tiny,minimum width=1.15cm] (v) at (-0.56,0.34) {向量 Top-$k$};
+    \node[draw=amberoi,fill=amberoi!15,rounded corners=2pt,font=\tiny,minimum width=1.15cm] (k) at (0.60,0.34) {BM25 词频};
+    \node[draw=tealoi,fill=softok,rounded corners=2pt,font=\tiny\bfseries,minimum width=1.9cm] (r) at (0.02,-0.18) {预过滤 + RRF 融合};
+    \draw[-{Stealth[length=2.5pt]},slate] (v.south) -- (r.north west);
+    \draw[-{Stealth[length=2.5pt]},slate] (k.south) -- (r.north east);
+    \node[below,font=\tiny\color{slate}] at (0,-0.68) {通道 2：编号与过滤精准};
+  \end{scope}
+  \end{tikzpicture}%
+  }
+  \caption{六类检索引擎核心机制原理对比。通道 1 向量 ANN 覆盖前五类索引的“精度—速度—内存”权衡，通道 2 混合引擎专用于精确编号、罕见词与元数据硬过滤业务。}
+  \label{fig:engines_mech}
+\end{figure*}
+
+\subsection{六类检索引擎核心原理与优缺点全景}
+\label{subsec:six_engines}
+
+面向私有邮件检索，系统通过统一抽象基类 \code{BaseEngine} 封装了 6 类代表性检索算法（原理见图~\ref{fig:engines_mech}，特性汇总见表~\ref{tab:engines_cmp}）：
+
+\begin{table*}[t]
+  \centering
+  \caption{六类检索引擎算法机制、关键超参、核心优缺点及适用边界对比（$d=384$ 单位归一化向量）}
+  \label{tab:engines_cmp}
+  \renewcommand{\arraystretch}{1.15}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l l l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{引擎名称} & \textbf{通道} & \textbf{关键超参} & \textbf{核心优势} & \textbf{主要短板与翻车边界} \\
+    \midrule
+    \code{Exact} (\code{FlatL2}) & 1 \& 2 & 无 & 零近似误差（Recall=1.0）、零训练开销（30k 建库 0.03\,s） & 查询复杂度 $O(Nd)$，规模增大后 QPS 骤降；原向量全驻内存（30k 在线 96.8\,MB） \\
+    \code{HNSW}~\cite{malkov2020hnsw} & 1 & \code{M}, \code{efC}, \code{efS} & 对数级图导航，中大规模高召回（$\ge 0.92$）下 QPS 断层领先 & 建库慢（3k 即需 0.95--1.07\,s 撞冷启动墙）；多层邻接表叠加原向量推高在线内存（30k $\ge 102$\,MB） \\
+    \code{IVF-Flat} & 1 & \code{nlist}, \code{nprobe} & 仅扫描最近 \code{nprobe} 个聚类桶，建库快且可通过 \code{nprobe} 平滑调精度 & 桶内仍存完整 \code{float32} 向量，无法压降常驻内存（30k 约 97.8\,MB）；高召回需大 \code{nprobe} 致 QPS 偏低 \\
+    \code{IVF-PQ}~\cite{jegou2011pq} & 1 & \code{nlist}, \code{m}, \code{nbits}, \code{nprobe} & 乘积量化将每条向量压至 $m$ 字节，磁盘体积最小（$m=32$ 仅 1.71\,MB） & 强依赖子空间低秩结构；高内生维（$d_{90}=217$）下 $m\le 96$ 召回严重塌方，大 $m$ 时码本表推高在线内存 \\
+    \code{IVF-SQ8}~\cite{douze2024faiss} & 1 & \code{nlist}, \code{nprobe} & 逐维 8-bit 均匀标量量化，免码本、保真度高，30k 在线内存仅 64.9\,MB & 磁盘压缩率（4$\times$）低于低 $m$ 的 PQ；吞吐不及图索引（1.6k vs.\ HNSW 25k） \\
+    \code{BM25 Hybrid} & 2 & \code{candidate\_k}, \code{rrf\_k} & 精确命中工单编号、罕见词并支持 \code{sender}/\code{date} 零违规预过滤 & 纯 Python \code{rank\_bm25} 长查询极慢（30k 200 条耗时 124.7\,s），且语义重合度不同于纯向量真值 \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+\begin{enumerate}
+  \item \textbf{\code{Exact (IndexFlatL2)}}：顺序计算查询向量与库内全部 $N$ 条向量的 $L_2$ 距离。它既是小规模零误差基准，也是近似检索通道的唯一真值生成器。
+  \item \textbf{\code{HNSW (IndexHNSWFlat)}}~\cite{malkov2020hnsw}：将跳表思想推广至高维近邻图。底层包含所有节点，上层按指数衰减概率抽取长程“高速路”节点；查询从顶层入口贪婪下降至底层，维护动态候选集 \code{efSearch}。每节点维持约 $2M$ 条双向边，因而高吞吐的代价是显著的建图耗时与图结构内存开销。
+  \item \textbf{\code{IVF-Flat (IndexIVFFlat)}}：先用 K-Means 将语料划分为 \code{nlist} 个 Voronoi 胞腔，查询时仅进入质心最近的 \code{nprobe} 个倒排列表执行精确距离扫描，检索量缩减为约 $\text{nprobe}/\text{nlist}$，但桶内仍保留未压缩原向量。
+  \item \textbf{\code{IVF-PQ (IndexIVFPQ)}}~\cite{jegou2011pq}：在倒排桶内对向量残差按维度切分为 $m$ 个子向量（每个 $d/m$ 维），各子空间独立聚类出 $2^{\text{nbits}}$（通常 256）个质心，每条向量仅存 $m$ 个 1 字节码字。查表即可近似还原距离，理论压缩率高达 $4d/m$ 倍。
+  \item \textbf{\code{IVF-SQ8 (IndexIVFScalarQuantizer)}}~\cite{douze2024faiss}：同样基于倒排粗聚类，但对桶内向量不做子空间联合聚类，而是统计每一维的最小/最大值区间，将每个 \code{float32} 线性映射为 8-bit 无符号整数（\code{QT\_8bit}）。单向量体积精确压缩为 1/4（384 字节），且无需任何子空间码本。
+  \item \textbf{\code{BM25 Hybrid + RRF}}~\cite{robertson2009bm25,cormack2009rrf}：通道 2 专项混合引擎。先按发件人与日期做元数据硬过滤，再并行召回向量与 BM25 词频各 Top-$k_c$（默认 50）候选，以式~\eqref{eq:rrf} 的倒数排名融合（RRF）消解双路分数尺度差异：
+  \begin{equation}
+    S_{\mathrm{RRF}}(d) = \frac{1}{k_0 + r_{\mathrm{vec}}(d)} + \frac{1}{k_0 + r_{\mathrm{bm25}}(d)}, \quad k_0 = 60.
+    \label{eq:rrf}
+  \end{equation}
+\end{enumerate}
+
+\subsection{为何必须增补 \code{IVF-SQ8}？高内生维下的量化坍塌与内存反转}
+\label{subsec:why_sq8}
+
+项目初版通道 1 仅配备前四个向量引擎，原定由 \code{IVF-PQ} 承接严苛内存场景 C（$N=30{,}000$，$R@10 \ge 0.85$）。然而全网格实测暴露出两个反直觉现象（图~\ref{fig:pq_sq8}）：
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.96\textwidth]{../outputs/figures/baselines/enron_30k_pq_vs_sq8_sweep.png}
+  \caption{\code{enron\_30k} 量化扫描与双阶段内存诊断。（左）高内生维度（$d_{90}=217$）下 \code{IVF-PQ} 在 $m\le 96$ 全线未达 $R@10=0.85$，而 \code{IVF-SQ8} 稳定取得 0.859--0.946；（右）离线建库（Stage A）与在线服务（Stage B）的操作系统峰值工作集差异，揭示 \code{IVF-PQ($m=32$)} 建库尖峰（341\,MB）与在线低内存（61\,MB）的剧烈倒挂。}
+  \label{fig:pq_sq8}
+\end{figure*}
+
+\textbf{第一，PCA 高内生维直接引爆 \code{IVF-PQ} 量化残差失控。} 当 $m=32$ 时，每个子空间承载 $384/32=12$ 维向量却仅允许 256 个离散码字（每维不足 0.67 bit）。由于第~\ref{subsec:pca} 节测得语料 $d_{90}=217$，各子空间内信息高度独立且难以聚类，\code{IVF-PQ($m=32$)} 的 Recall@10 骤降至 0.4040；即便将 $m$ 提至 96、\code{nprobe} 满扫至 128，最高召回仍止步 0.78 以下，全线不达 0.85 红线。
+
+\textbf{第二，强行放宽 $m=128$ 触发“磁盘更小、在线内存反高”的内存反转。} 当 $m=128$（每子空间仅 3 维）时，\code{IVF-PQ(nlist=128, m=128, nprobe=64)} 勉强触及 Recall@10 = 0.8525，磁盘文件仅 4.45\,MB；但 5 次独立子进程复测显示其 Stage B 在线峰值工作集高达 \textbf{82.76 $\pm$ 0.21\,MB}（\code{nlist=64} 亦达 74.58\,MB）。原因在于 FAISS 为加速非对称距离计算（ADC），需在内存中展开 $m$ 组子码本并预构建多桶距离查找表，运行时 C++ 堆开销远超静态码字大小。相比之下，增补的 \code{IVF-SQ8(nlist=128, nprobe=16)} 虽然磁盘文件较大（11.41\,MB，约为 PQ 的 2.56 倍），却因为无需码本和查找表展开，在线峰值工作集仅 \textbf{64.87 $\pm$ 0.06\,MB}——比 \code{IVF-PQ($m=128$)} 反低 \textbf{17.89\,MB}，且将 \code{nprobe} 增至 32/64 时可在 65.5\,MB 内将召回推升至 0.9460/0.9850。因此，增补 \code{IVF-SQ8} 并非事后凑解，而是由 $d_{90}=217$ 几何特性与运行时内存物理机制共同决定的必然架构补全。
+
+% ---------------------------------------------------------------------
+\section{闭环检索 Agent 系统设计与安全隔离}
+\label{sec:agent_arch}
+
+\subsection{系统开发思路与确定性闭环状态机}
+\label{subsec:state_machine}
+
+不同于依赖重型多智能体编排框架的做法，本系统采用单状态机确定性内核（图~\ref{fig:arch}）：大模型仅充当受约束的“策略与代码提案器”，全部数据诊断、代码静态审计、子进程资源计量、真值打分与历史最优锁盘均由宿主 Python 代码确定性接管。单条 CLI 命令输入本地基准路径与约束三元组 $(R_{\text{target}}, M_{\text{limit}}, B_{\text{limit}})$ 后，系统仅将不含任何邮件正文与个人标识的统计画像 \code{DataProfile} JSON 发往大模型，严格保障私有邮件“数据不出本地”。
+
+\begin{figure*}[t]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+    font=\scriptsize,
+    blk/.style={draw=navy,rounded corners=3pt,fill=softbg,minimum height=0.86cm,minimum width=2.45cm,align=center,line width=0.75pt},
+    llm/.style={draw=purpleoi!90!black,rounded corners=3pt,fill=purpleoi!12,minimum height=0.86cm,minimum width=2.55cm,align=center,line width=0.8pt},
+    sec/.style={draw=vermilion,rounded corners=3pt,fill=softwarn,minimum height=0.82cm,minimum width=2.40cm,align=center,line width=0.8pt},
+    iso/.style={draw=tealoi!90!black,rounded corners=3pt,fill=softok,minimum height=0.86cm,minimum width=2.55cm,align=center,line width=0.8pt},
+    arr/.style={-{Stealth[length=4pt]},line width=0.8pt,color=slate}
+  ]
+  % Top row: 6 nodes cleanly spaced
+  \node[blk] (prof) {\textbf{1. 数据体检}\\{\tiny \texttt{DataProfile}（零原文）}};
+  \node[blk,right=0.48cm of prof] (ctx) {\textbf{2. 1D 无状态账本}\\{\tiny 4 区块固定控长}};
+  \node[llm,right=0.48cm of ctx] (llm) {\textbf{3. LLM 提案器}\\{\tiny \texttt{free} 写码 / \texttt{template} JSON}};
+  \node[sec,right=0.48cm of llm] (ast) {\textbf{4. AST 静态白名单}\\{\tiny 禁 IO / OS / \texttt{\_\_} 逃逸}};
+  \node[iso,right=0.48cm of ast] (stga) {\textbf{5a. Stage A 建库}\\{\tiny 独立子进程测建库耗时}};
+  \node[iso,right=0.72cm of stga] (stgb) {\textbf{5b. Stage B 服务}\\{\tiny \color{vermilion}禁传原向量与 GT}};
+
+  % Bottom row aligned under top nodes
+  \node[blk,below=1.05cm of stgb,minimum width=2.65cm] (grader) {\textbf{6. 父进程独立打分}\\{\tiny 校验 ID 合法性 + 算 $R@10$}};
+  \node[sec,left=0.85cm of grader,minimum width=3.10cm] (fb) {\textbf{7. Metric-Only 反馈}\\{\tiny 失败桶 + 数值差（禁推引擎名）}};
+  \node[blk,left=0.85cm of fb,minimum width=2.90cm] (best) {\textbf{8. AIDE Best-So-Far}\\{\tiny 首次 \texttt{SUCCESS} 停 / 历史最优}};
+  \node[blk,left=0.85cm of best,minimum width=2.65cm] (rep) {\textbf{9. 业务报告输出}\\{\tiny Top-$K$ 脱敏表 + 图表}};
+
+  % Isolation wall between Stage B and Parent Grader
+  \draw[vermilion,dashed,line width=0.95pt] ($(stgb.south west)+(-0.35,-0.52)$) -- ($(stgb.south east)+(0.25,-0.52)$)
+    node[midway,fill=white,font=\tiny\bfseries\color{vermilion},inner sep=1.5pt] {只传 \texttt{pred\_indices.npy}（GT 物理隔离）};
+
+  % Arrows
+  \draw[arr] (prof) -- (ctx);
+  \draw[arr] (ctx) -- (llm);
+  \draw[arr] (llm) -- (ast);
+  \draw[arr] (ast) -- (stga);
+  \draw[arr] (stga) -- node[above,font=\tiny] {\texttt{index}} (stgb);
+  \draw[arr] (stgb) -- (grader);
+  \draw[arr] (grader) -- (fb);
+  \draw[arr] (fb) -- (best);
+  \draw[arr] (best) -- (rep);
+  % Retry loop back to 1D Context
+  \draw[arr,vermilion,line width=0.9pt] (fb.north) -- ++(0,0.28) -| node[pos=0.23,above,font=\tiny\bfseries\color{vermilion}] {未达标且轮次 $<5$：内循环修错 / 外循环换策} (ctx.south);
+  \end{tikzpicture}%
+  }
+  \caption{闭环私有邮件检索 Agent 系统架构与双阶段隔离评测流水线。全流程仅将统计画像发往大模型，Stage B 子进程与真值物理隔离，父进程依据纯数值差反馈驱动最多 5 轮自修正并由 \code{best-so-far} 兜底交付。}
+  \label{fig:arch}
+\end{figure*}
+
+\subsection{\code{1D} 无状态滚动账本与防泄底闭环控制}
+\label{subsec:context_loop}
+
+多轮代码生成 Agent 常见的工程失效源于“对话历史线性膨胀”——将每轮完整代码、冗长报错栈与思维链文本不断追加进上下文，在 8\,GB 本地显卡的有限窗口内很快触发 KV Cache 溢出与遗忘。参照无状态滚动探索思路~\cite{jiang2025aide}，本文设计了 \code{1D} 恒定预算上下文重组机制：每轮推理不继承对话历史，而是重新拼装四个固定区块（总长恒定在 1,500--2,500 tokens，严禁回传 \code{reasoning\_tokens} 思考文本）：
+\begin{enumerate}
+  \item \textbf{固定底板与画像}：统一引擎菜单（含 \code{ivf\_sq8}）、硬约束阈值与 \code{DataProfile} 摘要；
+  \item \textbf{压缩历史账本}：将前 $1\dots t-2$ 轮各压缩为单行结构化记录（轮次、算法族、失败桶、Recall、内存、建库耗时、QPS）；
+  \item \textbf{最近一轮焦点}：仅保留第 $t-1$ 轮的完整代码与 $\le 600$ 字符结构化诊断；若上轮因格式错未解析出代码，则将原始散文硬截断至 $\le 400$ 字符并触发 \code{FORMAT\_GUARD}，杜绝长散文冲爆上下文；
+  \item \textbf{锚点与防死锁提示}：附加当前 \code{best-so-far} 指标；若模型连续两轮提交相同算法族与参数签名，注入强制变更策略提示。
+\end{enumerate}
+
+为防止提示词泄底造成“伪智能”，外循环反馈严格遵守 \textbf{\code{metric-only}} 铁律：只告知失败桶与数值差值（例如 \code{serving\_peak\_wset\_mb=102.1 > 70.0 MB}），\textbf{绝不出现任何推荐算法名}；\code{V0/V1/V2} 共享完全一致的候选引擎列表且冻结后禁止逐场景微调措辞。交付策略采用确定性 \textbf{AIDE \code{best-so-far}} 规则：任一轮首次命中 \code{SUCCESS} 立即提前终止；若 5 轮均未提前终止，则交付历史已验证 \code{FeasibleQPS} 最高的一轮，防止后期探索破坏既有可行解。
+
+\subsection{双模式生成与严格 AST 静态白名单}
+\label{subsec:codegen_ast}
+
+为定量区分“大模型不会写 FAISS API 语法”与“大模型不会做资源约束下的算法推理”，系统实现了一等并列的双模式开关：
+\begin{itemize}
+  \item \textbf{\code{free}（自由写码模式）}：模型直接输出纯内存函数 \code{build\_index(vectors)} 与 \code{search\_index(index, query\_vectors, k)}；
+  \item \textbf{\code{template}（结构化路由模式）}：模型仅输出经 Pydantic \code{StrictInt} 校验的决策 JSON（算法名与整型超参，拒绝将布尔值 \code{true} 隐式转为 \code{1}），由确定性模板渲染为同等 Python 脚本后走同一隔离评测链。
+\end{itemize}
+
+所有生成代码在执行前须通过纯标准库模块 \code{src/sandbox\_ast.py} 的抽象语法树（AST）白名单审计：仅放行 8 个纯数值/基础库（\code{numpy}, \code{faiss}, \code{math}, \code{time}, \code{json}, \code{typing}, \code{collections}, \code{re}），递归拒绝所有系统/网络/文件模块、危险内建函数（\code{eval}, \code{exec}, \code{open}, \code{getattr} 等）、一切文件读写方法属性（\code{load}, \code{save}, \code{read\_index}, \code{format\_map} 等），以及\textbf{一切以双下划线 \code{\_\_} 开头的属性访问}（阻断 \code{\_\_class\_\_.\_\_subclasses\_\_} 沙箱逃逸），并在子进程启动前剥离全部含密钥特征的环境变量。需要诚实说明，本沙箱旨在满足本机可信实验环境下的防作弊与安全隔离，不等同于操作系统级容器隔离。
+
+% ---------------------------------------------------------------------
+\section{实验基准、模型选型与 Agent 评测体系}
+\label{sec:exp_setup}
+
+\subsection{冻结基准与三组冲突场景校准}
+\label{subsec:scenarios}
+
+原始 CMU Enron 归档~\cite{klimt2004enron}包含 517,401 封邮件，流式清洗零解析错，剔除短于 30 字符正文 11,498 封并按 \code{(subject, body\_prefix\_200)} 精确去重 267,497 封后，保留 238,406 封有效邮件。以确定性随机种子 \code{seed=42} 划分出 500 封不入库的 Holdout 邮件，构建两档只读快照：\code{enron\_3k}（$N=3{,}000$，为 30k 前缀子集）与 \code{enron\_30k}（$N=30{,}000$），全部文件 SHA256 固化于 \code{data\_manifest.json}。
+
+评测严格分离两条通道：（1）\textbf{通道 1（主 ANN 语义通道）}：从 Holdout 抽取 200 封邮件拼接 \code{Subject + 正文前 200 字符} 构造查询，以 \code{IndexFlatL2} 精确 Top-10 为唯一真值（3k/30k 真值 Top-1 余弦中位数为 0.7807 与 0.8104）；（2）\textbf{通道 2（关键词与元数据专项）}：独立构造 30 条测试题（精确编号 10 条、罕见词 10 条、发件人/日期过滤各 5 条），仅用于表~\ref{tab:ch2} 验证，绝不混入通道 1。
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{../outputs/figures/report/fig1_pareto_frontiers.pdf}
+  \caption{Phase 1 冻结基准帕累托前沿（五类通道 1 向量引擎）。（a）场景 A（\code{enron\_3k}，$T_{\text{build}}\le 0.10$\,s）中 \code{HNSW} 全部被建库红线拦截（叉号），\code{ivf\_flat} 与 \code{exact} 均可行；（b）场景 C（\code{enron\_30k}，$M\le 70.0$\,MB）中 70.0\,MB 隔离带干净切分 \code{ivf\_sq8} 与内存反超的 \code{ivf\_pq($m=128$)}。}
+  \label{fig:pareto}
+\end{figure*}
+
+基于全网格帕累托实测（3k 45 点、30k 61 点，图~\ref{fig:pareto}），最终锁定三组互有冲突的测试场景（表~\ref{tab:scenarios}）。在核心挑战场景 C 上，经 5 次独立子进程复测，三档 \code{ivf\_sq8} 的在线峰值工作集最大值为 66.11\,MB，而全部非 SQ8 达标配置的最小值（\code{ivf\_pq(64, m=128)}）为 74.32\,MB，\textbf{70.0\,MB 阈值恰好居中且两侧均留出超过 7 倍标准差的隔离带}，彻底消除操作系统内存抖动引起的误判。
+
+\begin{table}[t]
+  \centering
+  \caption{三组受控场景硬约束与 Phase 1 冻结 Oracle 汇总}
+  \label{tab:scenarios}
+  \renewcommand{\arraystretch}{1.12}
+  \setlength{\tabcolsep}{3pt}
+  \resizebox{\columnwidth}{!}{%
+  \scriptsize
+  \begin{tabular}{@{}l c c c c l@{}}
+    \toprule
+    \textbf{场景} & \textbf{规模} & $R_{\text{t}}$ & $M_{\text{l}}$ & $B_{\text{l}}$ & \textbf{Oracle（可行族）} \\
+    \midrule
+    \textbf{A（冷启动）} & 3k & $\ge 0.98$ & 120\,MB & $\le 0.10$\,s & 26,541.6（\texttt{ivf\_flat/exact}） \\
+    \textbf{B（高召回）} & 30k & $\ge 0.92$ & 150\,MB & $+\infty$ & 25,270.9（仅 \texttt{hnsw}） \\
+    \textbf{C（严内存）} & 30k & $\ge 0.85$ & 70\,MB & $+\infty$ & 1,572.4（仅 \texttt{ivf\_sq8}） \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\textbf{测量口径声明}：（1）所有实验均运行于同一台 Windows GPU 主机（i9-13900HX + 15.8\,GB RAM + RTX 4060 Laptop 8\,GB，CUDA 13.0）；（2）Phase 1 冻结帕累托运行于 FAISS 默认多线程，而 Phase 3 主实验在 \code{bridge\_worker.py} 中统一固定 \code{omp\_threads=8} 消除线程争用，因此\textbf{报告中严格拆列两个阶段的 QPS，绝不跨阶段混比原始 QPS}；（3）Phase 1 的 \code{seed=42} 为严格可复现随机种子，但大模型实验的 \code{s42/s43/s44} \textbf{并未传入 LLM API 请求体}，仅作为 3 次独立重复试验编号（\code{trial\_id}），差异源于各模型非贪心思考采样与云端 MoE 集群并行浮点非确定性。
+
+\subsection{为何舍弃 \code{qwen2.5-coder}、切换至 \code{qwen3}？}
+\label{subsec:qwen_switch}
+
+初版方案在本地 8\,GB 显卡上部署了代码专精非推理模型 \code{qwen2.5-coder:3b/7b}。但在场景 C 预实验冒烟中，该系列出现显著的“跨家族迁移障碍”（详列于表~\ref{tab:frontier_c} 底部预实验行）：\code{3b} 在 \code{free} 模式下始终停留于 \code{ivf\_flat}（98.08\,MB）并混杂格式错；\code{7b} 即使切至零语法错的 \code{template} 模式，5 轮内仍在 \code{ivf\_pq} 内部把 $m$ 从 8 硬调至 64，召回停在 0.4110、从未跨越到 \code{ivf\_sq8}。反观同一张显卡换用具备独立测试时思考通道（Test-Time Compute）的 \code{qwen3:4b/8b}~\cite{yang2025qwen3} 后，仅 4B 参数即在 3 轮内自主完成 \code{ivf\_pq} $\to$ \code{hnsw} $\to$ \code{ivf\_sq8} 破局，8B 则达到 5/5 轮零语法错并自主发现 \code{ivf\_sq8}。
+
+需要严谨指出两个混杂边界：其一，严格禁止输出解释性散文的提示词契约事实上没收了非推理模型的显式草稿纸，而推理模型自带独立 \code{<think>} 通道；其二，\code{qwen2.5-coder} 与 \code{qwen3} 存在一代预训练基座差异。因此我们不将全部差距武断归因于“推理链本身”，而是将正式主矩阵本地两档统一升级为 \code{qwen3:4b/8b}，与云端模型构成\textbf{全推理模型受控梯队}以消除“推理 vs.\ 非推理”混杂，同时完整保留 \code{qwen2.5-coder} 轨迹作为选型演进旁证（绝不计入统计分母）。
+
+在将 \code{qwen3} 接入本地 8\,GB 闭环的过程中，我们排查出 4 项极易导致静默失真的本地推理工程坑（表~\ref{tab:local_pitfalls}），证明小参数本地模型必须与特化 Harness 工程配套才能发挥能力。
+
+\begin{table}[t]
+  \centering
+  \caption{本地 8\,GB 显存部署 \code{qwen3:4b/8b} 实测踩坑与修复汇总}
+  \label{tab:local_pitfalls}
+  \renewcommand{\arraystretch}{1.12}
+  \scriptsize
+  \begin{tabularx}{\columnwidth}{@{}l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{工程陷阱} & \textbf{实测失效现象} & \textbf{Harness 修复与实证} \\
+    \midrule
+    忽略 \code{num\_ctx} & Ollama 兼容层静默锁定 \code{ctx=4096}，8B 思考超 3k 后失忆写教程散文 & 服务端设 \code{OLLAMA\_CONTEXT\_LENGTH} $=12288$ + FA + \code{q8\_0} KV，4B/8B 均 100\% GPU（3.64/5.75\,GB） \\
+    贪心死循环 & \code{qwen3:4b} 在 $T=0$ 下 5/5 轮复读撞 6,144 截断输出空串 & 遵循官方推荐 $T=0.6, p=0.95, k=20$ 与 \code{max\_tokens=8192}，消除复读 \\
+    思考计费错位 & Ollama 不填 \code{reasoning\_tokens} 致本地思考开销误记为 0 & 解析 \code{message.reasoning} 并显式标注来源（\code{api} / \code{estimated} / \code{exact\_empty}） \\
+    散文冲爆窗口 & 未解析轮次原样回传 3,500 字散文致下轮上下文暴涨 & Block 3 对未解析文本硬截断 $\le 400$ 字符并注入 \code{FORMAT\_GUARD} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{四级公开参数阶梯与受控消融设计}
+\label{subsec:models}
+
+为系统考察模型容量对闭环自修正的影响，本文构建了涵盖本地 8\,GB 显存到跨厂云端旗舰的\textbf{四级公开参数阶梯}（表~\ref{tab:models}）。其中主矩阵 \code{exp\_v1} 覆盖前三档推理模型 $\times$ 3 场景 $\times$ 4 模式（\code{V0}, \code{V1}, \code{V1\_rs5}, \code{V2}）$\times$ 2 代码模式（\code{free}, \code{template}）$\times$ 3 重复 = \textbf{216 格}；由于 \code{deepseek-flash} 在场景 A、B 已达 48/48（100\%）饱和满分，第四档跨厂旗舰 \code{kimi-k3.1-pro} 仅针对唯一未饱和的严苛内存场景 C 执行独立隔离的 \textbf{24 格前沿上限切片}（\code{exp\_v1\_frontier\_scenC}），避免在已饱和场景上空耗算力，且绝不与主矩阵混算全局均分。
+
+\begin{table*}[t]
+  \centering
+  \caption{四级公开参数推理模型配置与解码规范（本地两档串行卸载运行以防显存争用）}
+  \label{tab:models}
+  \renewcommand{\arraystretch}{1.12}
+  \scriptsize
+  \begin{tabularx}{\textwidth}{@{}l l l c c >{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{档位与模型} & \textbf{部署与量化} & \textbf{公开架构} & \textbf{总参数} & \textbf{激活参数} & \textbf{覆盖范围与官方解码采样规范} \\
+    \midrule
+    T1 \code{qwen3:4b} & 本地 8\,GB (Q4\_K\_M) & Dense (36L) & 4.0B & 4.0B & 主矩阵 A/B/C (72 格)；$T=0.6, p=0.95, k=20$, \code{max\_tok=8192} \\
+    T2 \code{qwen3:8b} & 本地 8\,GB (Q4\_K\_M) & Dense (36L) & 8.2B & 8.2B & 主矩阵 A/B/C (72 格)；同上（3.64/5.75\,GB VRAM 均 100\% GPU） \\
+    T3 \code{deepseek-flash} & 云端 OpenAI API & 稀疏 MoE (V4.1) & $\sim$552B & $\sim$16B & 主矩阵 A/B/C (72 格)；\code{V0/V1/V2} $T=0.0$、\code{V1\_rs5} $T=0.7$, \code{max\_tok=12288} \\
+    T4 \code{kimi-k3.1-pro} & 云端 API (\code{zdr=True}) & 稀疏 LatentMoE & $\sim$2.8T & 104B & 独立场景 C 前沿切片 (24 格)；服务端固定思考采样，\code{max\_tok=12288} \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+此外，参照严格 Agent 评测范式~\cite{kapoor2024agents}，本文引入三类零 LLM 成本基线作为锚点：\code{V\_const}（固定单引擎查表）、\code{V\_rand5}（在 Phase 1 候选网格上无放回随机抽 5 次取最优，1,000 次蒙特卡洛模拟）、\code{V\_rule*}（20 行确定性启发式规则表，诚实标注为\textbf{同源事后专家上界}，用于界定何时根本不需要大模型）。
+
+\subsection{Agent 评测方法与全部指标定义}
+\label{subsec:metrics}
+
+FAISS 索引在 C++ 堆上分配内存，Python 内置 \code{tracemalloc} 无法统计这类堆外分配；同时单进程内连续建库与查询会把离线 K-Means 训练尖峰（如 \code{IVF-PQ($m=32$)} 高达 340.98\,MB，图~\ref{fig:pq_sq8} 右）误算作在线常驻内存（实际仅 61.29\,MB）。为此，评测器 \code{evaluator.py} 与 \code{bridge\_worker.py} 实施四重防作弊隔离：（1）\textbf{双阶段隔离子进程}：Stage A 建库序列化后退出释放全部堆内存，Stage B 在干净子进程加载索引并以 \code{psutil} 采集 Windows 操作系统级峰值工作集 \code{peak\_wset}；（2）\textbf{真值物理隔离}：Stage B 结构性禁止传入 \code{vectors\_path} 与 \code{gt\_path}，仅将预测索引落盘交由父进程校验（拒收 \code{-1} 占位、越界与重复 ID）并计算 Recall；（3）\textbf{防缓存重排}：预热使用随机单位向量，多轮测速每轮随机打乱查询行序并拷贝新数组；（4）\textbf{基建异常分母隔离}：网络 429/5xx 等瞬态异常静默退避重试，仍挂则标 \code{INFRA\_ERROR} 剔除能力分母；而模型过度思考触及 \code{max\_tokens} 截断（\code{LENGTH\_TRUNCATED}）则如实扣轮计入能力失败，绝不对云端豁免。
+
+\begin{figure}[t]
+  \centering
+  \resizebox{\columnwidth}{!}{%
+  \begin{tikzpicture}[
+    font=\tiny,
+    node distance=0.22cm,
+    gate/.style={draw=navy,rounded corners=2.5pt,fill=softbg,minimum width=3.55cm,minimum height=0.46cm,align=center,line width=0.65pt},
+    fail/.style={draw=vermilion,rounded corners=2pt,fill=softwarn,minimum width=2.75cm,minimum height=0.40cm,align=center,line width=0.6pt},
+    ok/.style={draw=tealoi,rounded corners=2.5pt,fill=softok,minimum width=3.55cm,minimum height=0.48cm,align=center,font=\tiny\bfseries,line width=0.8pt},
+    arr/.style={-{Stealth[length=3pt]},line width=0.65pt,color=slate}
+  ]
+  \node[gate] (g0) {LLM 响应与基建校验（瞬态重试 3 次）};
+  \node[fail,right=0.48cm of g0,draw=slate,fill=gray!12] (f0) {\texttt{INFRA}/\texttt{CONFIG}（踢出分母）};
+  \node[gate,below=0.22cm of g0] (g1) {1. 解析 / AST / 子进程 / ID 合法性};
+  \node[fail,right=0.48cm of g1] (f1) {\texttt{SYNTAX\_OR\_API\_ERROR}};
+  \node[gate,below=0.22cm of g1] (g2) {2. 在线内存 $\text{peak\_wset} \le M_{\text{limit}}$？};
+  \node[fail,right=0.48cm of g2] (f2) {\texttt{MEMORY\_EXCEEDED}};
+  \node[gate,below=0.22cm of g2] (g3) {3. 语义召回 $\text{Recall@10} \ge R_{\text{target}}$？};
+  \node[fail,right=0.48cm of g3] (f3) {\texttt{RECALL\_BELOW\_TARGET}};
+  \node[gate,below=0.22cm of g3] (g4) {4. $T_{\text{build}}\le B_{\text{limit}}$ 且 $\FQPS \ge 0.5\,\text{Oracle}$？};
+  \node[fail,right=0.48cm of g4] (f4) {\texttt{SUBOPTIMAL\_PARAMS}};
+  \node[ok,below=0.25cm of g4] (ok) {\texttt{SUCCESS}（记录 $\FQPS$ 并提前终止）};
+
+  \draw[arr] (g0) -- node[above,font=\tiny] {挂} (f0);
+  \draw[arr] (g0) -- (g1);
+  \draw[arr] (g1) -- node[above,font=\tiny] {否} (f1);
+  \draw[arr] (g1) -- node[left,font=\tiny] {是} (g2);
+  \draw[arr] (g2) -- node[above,font=\tiny] {否} (f2);
+  \draw[arr] (g2) -- node[left,font=\tiny] {是} (g3);
+  \draw[arr] (g3) -- node[above,font=\tiny] {否} (f3);
+  \draw[arr] (g3) -- node[left,font=\tiny] {是} (g4);
+  \draw[arr] (g4) -- node[above,font=\tiny] {否} (f4);
+  \draw[arr] (g4) -- node[left,font=\tiny] {是} (ok);
+  \end{tikzpicture}%
+  }
+  \caption{Agent 评测严格优先级门控瀑布图（4 类互斥失败桶 + 基建异常分母隔离）。}
+  \label{fig:eval_gate}
+\end{figure}
+
+单轮候选配置须按图~\ref{fig:eval_gate} 的严格优先级依次通过 4 道门控，按式~\eqref{eq:fqps} 计分，未过任一硬门槛的吞吐一律归零：
+\begin{equation}
+  \FQPS = \begin{cases}
+    \mathrm{QPS}_{\text{eff}}, & \substack{R@10\ge R_{\text{t}},\; M_{\text{peak}}\le M_{\text{l}},\\[1pt] T_{\text{build}}\le B_{\text{l}},} \\
+    0, & \text{otherwise.}
+  \end{cases}
+  \label{eq:fqps}
+\end{equation}
+此外，为准确刻画小样本重复下的可靠性与闭环净收益~\cite{yao2025taubench,wilson1927probable}，本文核心评测指标定义汇总于表~\ref{tab:metrics_def}。对于单格 $n=3$ 或场景聚合 $n=6$，严禁汇报误导性的 $\text{mean}\pm\text{std}$，统一按式~\eqref{eq:wilson} 给出精确计数 $k/n$ 与 95\% Wilson 置信区间：
+\begin{equation}
+  \mathrm{CI}_{95} = \frac{\hat{p} + \frac{z^2}{2n} \pm z\sqrt{\frac{\hat{p}(1-\hat{p})}{n} + \frac{z^2}{4n^2}}}{1 + \frac{z^2}{n}}, \quad z = 1.96.
+  \label{eq:wilson}
+\end{equation}
+
+\begin{table}[t]
+  \centering
+  \caption{Agent 核心评测指标定义与物理含义速查表}
+  \label{tab:metrics_def}
+  \renewcommand{\arraystretch}{1.12}
+  \scriptsize
+  \begin{tabularx}{\columnwidth}{@{}l >{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{指标} & \textbf{定义与含义} \\
+    \midrule
+    \code{Recall@10} & ANN 相对暴力 \code{Exact} Top-10 的重合率（\code{ann-benchmarks} 标准~\cite{aumuller2020annbenchmarks}，非人工相关性） \\
+    \code{serving\_peak\_wset} & Stage B 独立子进程的 OS 峰值工作集（MB），覆盖全部 C++ FAISS 堆分配 \\
+    \code{effective\_qps} & 200 条批查询均摊延迟倒数（单进程批吞吐，非多客户端并发压测） \\
+    \code{SuccessBestSoFar} & 最多 5 轮后按 \code{best-so-far} 交付的最终达标率（区别于仅看第 1 轮的 \code{Round1Pass@1}） \\
+    \code{pass@3} / \code{pass\textasciicircum 3} & 3 次重复中“至少 1 次达标”与“3 次全部达标”的可靠性一致性指标~\cite{yao2025taubench} \\
+    \code{RegressionRate} & 早轮曾达标但后续轮次失败的占比，用于量化 \code{best-so-far} 防回退保护价值 \\
+    $\Delta(V_2 - V_{1\text{rs5}})$ & 同为 5 次采样预算下，有反馈闭环相对独立重采样的净胜率差，剥离“多试抽奖红利” \\
+    \code{reasoning\_source} & 思考 Token 计量溯源标签：\code{api}（精确上报）、\code{estimated}（本地字符比估算）、\code{exact\_empty} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------------
+\section{实验结果、案例测试与机理分析}
+\label{sec:results}
+
+主实验 \code{exp\_v1}（216 格，总耗时 11h03m42s，消耗 3,007,323 tokens，其中思考占 79.6\%）与场景 C 前沿切片 \code{exp\_v1\_frontier\_scenC}（24 格，耗时 1h38m49s，消耗 604,755 tokens，思考占 86.4\%）均实现\textbf{零重试、零 \code{INFRA\_ERROR}、零 \code{CONFIG\_ERROR}、零损坏记录}的 100\% 完整落盘。
+
+\subsection{双通道双向互补实证（通道 2 专项）}
+\label{subsec:ch2_res}
+
+表~\ref{tab:ch2} 给出通道 2（30 条短词/编号/元数据查询）的冻结实测结果。在 \code{enron\_30k} 上，纯向量 \code{exact} 总体仅命中 9/30（30.0\%），其中精确工单编号类直接归零（\textbf{0/10}）；引入词频倒排与预过滤的 \code{bm25\_hybrid} 在 3k 与 30k 两档均取得 \textbf{30/30（100.0\%）} 满命中与 \textbf{0 次过滤违规}（30k MRR 由 0.1678 跃升至 0.9833），代价是单次查询均耗时由 0.7870\,ms 增至 36.6290\,ms（慢约 46.5$\times$）。
+
+反之，在 200 条长语义查询的反向验证中（T1.2 实测），纯 Python \code{bm25\_hybrid} 在 \code{enron\_3k} 上相对精确向量真值的 Recall@10 仅 0.4440（耗时 9.5\,s），在 30k 耗时更飙升至 124.7\,s，而纯向量 \code{hnsw} 在毫秒级即可达 0.9735。这一对称对比说明两套范式各司其职：精确编号与结构化过滤是纯向量无法替代的业务刚需，而长语义高吞吐召回则应留在通道 1 向量 ANN 空间求解。
+
+\begin{table}[t]
+  \centering
+  \caption{通道 2 关键词与元数据专项对比（30 条查询，源自冻结 \code{table1\_channel2\_bm25.md}，与通道 1 严格隔离）}
+  \label{tab:ch2}
+  \renewcommand{\arraystretch}{1.12}
+  \setlength{\tabcolsep}{3.2pt}
+  \resizebox{\columnwidth}{!}{%
+  \scriptsize
+  \begin{tabular}{@{}l l c c c c@{}}
+    \toprule
+    \textbf{快照与子项} & \textbf{方法} & \textbf{Hit@10} & \textbf{MRR} & \textbf{耗时 (ms/q)} & \textbf{违规} \\
+    \midrule
+    3k 总体 (30) & \code{exact} & 9/30 (30\%) & 0.1722 & 0.2400 & 0 \\
+    3k 总体 (30) & \code{bm25\_hyb} & \textbf{30/30} & \textbf{0.8667} & 3.2750 & 0 \\
+    \midrule
+    30k 总体 (30) & \code{exact} & 9/30 (30\%) & 0.1678 & 0.7870 & 0 \\
+    \quad 编号 (10) & \code{exact} & 0/10 & 0.0000 & -- & -- \\
+    \quad 罕见/过滤 (20) & \code{exact} & 9/20 & -- & -- & -- \\
+    30k 总体 (30) & \code{bm25\_hyb} & \textbf{30/30} & \textbf{0.9833} & 36.6290 & 0 \\
+    \quad 三类全部 (30) & \code{bm25\_hyb} & 10/10 $\times$ 3 & $\ge 0.95$ & -- & 0 \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\subsection{主矩阵消融、回退保护与 Token 经济学}
+\label{subsec:main_matrix}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.96\textwidth]{../outputs/figures/report/fig2_ablation_pass_rates.pdf}
+  \caption{三场景消融达标率热力图（格内为 \code{best-so-far} 精确计数 $k/3$，底部附 Phase 1 非 LLM 基线参照）。云端 \code{deepseek-flash} 在场景 A、B 全程 48/48 饱和，全部难度区分度聚焦于场景 C；\code{kimi-k3.1-pro} 仅运行场景 C 前沿切片（A/B 标斜线 N/A）。}
+  \label{fig:heatmap}
+\end{figure*}
+
+图~\ref{fig:heatmap} 与表~\ref{tab:main_ablation} 汇总了主矩阵 \code{MAIN\_ALL}（216 局，严格不含 \code{kimi-k3.1-pro}）的整体表现（总达标 112/216 = 51.9\%）。
+
+\begin{table*}[t]
+  \centering
+  \caption{主矩阵消融与经济学透视汇总（仅含非 LLM 基线与 \code{exp\_v1} 216 局；严格拆列 Phase 1 默认线程 QPS 与 Phase 3 \code{omp=8} QPS）}
+  \label{tab:main_ablation}
+  \renewcommand{\arraystretch}{1.08}
+  \setlength{\tabcolsep}{3.5pt}
+  \resizebox{\textwidth}{!}{%
+  \scriptsize
+  \begin{tabular}{@{}l l c c c c c c c c c@{}}
+    \toprule
+    \textbf{分组 / 模型} & \textbf{模式} & \textbf{A} & \textbf{B} & \textbf{C} & \textbf{总达标 (95\% Wilson CI)} & \textbf{R1} & \textbf{回退率} & \textbf{Ph1 QPS} & \textbf{Ph3 QPS} & \textbf{均 Token (源)} \\
+    \midrule
+    \multirow{3}{*}{非 LLM 基线} & \code{V\_const} & 1/1 & 1/1 & 0/1 & A/B 达标，C 爆内存 & -- & -- & 17.8k/25.3k/0 & -- & 0 (n/a) \\
+     & \code{V\_rand5} & 28.9\% & 29.6\% & 30.8\% & 1,000 次蒙特卡洛抽样 & -- & -- & 0 / 6.1k / 0$^\dagger$ & -- & 0 (n/a) \\
+     & \code{V\_rule*} & 1/1 & 1/1 & 1/1 & 事后专家规则上界 & -- & -- & 17.8k/25.3k/1.6k & -- & 0 (n/a) \\
+    \midrule
+    \multirow{4}{*}{\code{qwen3:4b}} & \code{V0} & 0/6 & 2/6 & 1/6 & 3/18 (16.7\%, [5.8,39.2]) & 3/18 & 0.0\% & -- & 0.0 & 6,235 (est) \\
+     & \code{V1} & 2/6 & 0/6 & 0/6 & 2/18 (11.1\%, [3.1,32.8]) & 2/18 & 0.0\% & -- & 0.0 & 6,664 (est+) \\
+     & \code{V1\_rs5} & 4/6 & 4/6 & 4/6 & 12/18 (66.7\%, [43.7,83.7]) & 3/18 & \textbf{50.0\%} & -- & 6,114.2 & 32,486 (est+) \\
+     & \code{V2} & 4/6 & 3/6 & 0/6 & 7/18 (38.9\%, [20.3,61.4]) & 2/18 & \textbf{0.0\%} & -- & 4,911.1 & 26,159 (est+) \\
+    \midrule
+    \multirow{4}{*}{\code{qwen3:8b}} & \code{V0} & 2/6 & 3/6 & 0/6 & 5/18 (27.8\%, [12.5,50.9]) & 5/18 & 0.0\% & -- & 0.0 & 4,398 (est) \\
+     & \code{V1} & 3/6 & 1/6 & 0/6 & 4/18 (22.2\%, [9.0,45.2]) & 4/18 & 0.0\% & -- & 0.0 & 5,751 (est) \\
+     & \code{V1\_rs5} & 6/6 & 6/6 & 2/6 & 14/18 (77.8\%, [54.8,91.0]) & 4/18 & \textbf{50.0\%} & -- & 40,729.6 & 28,276 (est) \\
+     & \code{V2} & 4/6 & 6/6 & 3/6 & 13/18 (72.2\%, [49.1,87.5]) & 7/18 & \textbf{0.0\%} & -- & 20,230.8 & 15,538 (est) \\
+    \midrule
+    \multirow{4}{*}{\code{deepseek-flash}} & \code{V0} & 6/6 & 6/6 & 0/6 & 12/18 (66.7\%, [43.7,83.7]) & 12/18 & 0.0\% & -- & 34,849.8 & 4,161 (api) \\
+     & \code{V1} & 6/6 & 6/6 & 0/6 & 12/18 (66.7\%, [43.7,83.7]) & 12/18 & 0.0\% & -- & 29,042.4 & 3,615 (api) \\
+     & \code{V1\_rs5} & 6/6 & 6/6 & 1/6 & 13/18 (72.2\%, [49.1,87.5]) & 13/18 & \textbf{22.2\%} & -- & 47,106.4 & 18,646 (api) \\
+     & \code{V2} & 6/6 & 6/6 & 3/6 & \textbf{15/18} (83.3\%, [60.8,94.2]) & 11/18 & \textbf{0.0\%} & -- & 35,676.0 & 15,144 (api) \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \vspace{2pt}
+  {\raggedright\tiny 注：$^\dagger$ \code{V\_rand5} 汇报 1,000 次抽样的最优 \code{FeasibleQPS} 中位数（蒙特卡洛均值分别为 6,646.1 / 8,924.8 / 403.3）；\code{Ph1 QPS}（FAISS 默认线程）与 \code{Ph3 QPS}（\code{omp=8} 中位数）严禁跨列直比；\code{est+} 表示字符比估算与空正文精确值混合。全 80 格明细见 \code{outputs/reports/supplementary/all\_cells\_80.csv}。\par}
+\end{table*}
+
+从场景难度分布看，常规场景（A、B）下 \code{deepseek-flash} 无论是否提供画像或反馈均稳定拿下 48/48，零成本事后上界 \code{V\_rule*} 亦在全部三场景达标，界定了“已知成熟业务无需大模型在线调优”的实用边界。而在 70.0\,MB 严苛内存墙的场景 C 中，固定策略 \code{V\_const} 全线爆内存（0/1），随机搜索 \code{V\_rand5} 仅 30.8\%，四档模型单轮 \code{V0/V1} 合计仅 1/48 过线，真正拉开了系统能力的分水岭。
+
+进一步考察多轮稳定性，无反馈 5 次重采样 \code{V1\_rs5} 虽大幅抬高了中小模型达标率，但在本地 4B/8B 上有高达 \textbf{50.0\%（9/18）} 的试验出现“早轮达标、后轮翻车”（云端亦达 22.2\%）；若按常规对话交付末轮输出，近半数胜局将被覆盖。宿主 \code{best-so-far} 锁住了历史最优，\code{V2} 的首次达标早停机制更令 \code{qwen3:8b} 均耗从 28,276 降至 15,538 tokens（节省 45.0\%），\code{deepseek-flash} 亦从 18,646 降至 15,144 tokens。
+
+按失败原因拆解，图~\ref{fig:buckets_cost} 展示了场景 C 全部 96 局（\code{C\_ONLY\_ALL}）的失败桶分布与对数 Token 经济学：整体 78 局失败中，\code{MEMORY\_EXCEEDED} 独占 \textbf{75.6\%（59/78）}。当 \code{qwen3:8b} 与 \code{deepseek-flash} 开启 \code{V2} 反馈后，两者的内存超限错双双降至 \textbf{0/6}，剩余失分全部转化为可继续调优的召回不足或次优参数。横向对比 \code{free} 与 \code{template}，结构化路由在场景 C 中助力 8B 与 \code{deepseek-flash} 将 \code{V2} 胜率均从 1/3 推至 2/3；但在容量偏低的 \code{qwen3:4b} 上，双模式总胜率持平（均 12/36 = 33.3\%），原因是 \code{template} 虽消除了代码运行错，却将模型对超参合法域的误解转移为 Pydantic 越界解析错（如提交 \code{nbits=32} 或缺 \code{nprobe}）。
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.97\textwidth]{../outputs/figures/report/fig3_failure_buckets_and_cost.pdf}
+  \caption{场景 C 16 组（4 档模型 $\times$ 4 模式）失败桶占比与对数 Token 经济学（方案 A 三行正交图例严格区分模型色块、模式轮廓与思考 Token 计量来源）。开启 \code{V2} 后，8B 与云端模型的内存超限（橙色斜纹）被彻底压低或清零。}
+  \label{fig:buckets_cost}
+\end{figure*}
+
+\subsection{场景 C 四级阶梯、\code{s43} 案例测试与全量 24 局审计}
+\label{subsec:scen_c_frontier}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.97\textwidth]{../outputs/figures/report/fig4_frontier_ladder_and_trajectories.pdf}
+  \caption{场景 C 四级模型闭环净增益与 \code{s43} 单局轨迹案例。（a）\code{V2} 与 \code{V1\_rs5} 哑铃图及 Wilson 95\% CI（所有区间高度重叠，且存在跨厂与采样差异，\textbf{不宣称为受控单调 Scaling Law}）；（b）统一按 \code{trial\_id=s43} 抽样的 4 条真实单局自修正录像（非平均趋势），顶部断口标示无内存记录的截断或解析错。}
+  \label{fig:frontier}
+\end{figure*}
+
+表~\ref{tab:frontier_c} 与图~\ref{fig:frontier}(a) 汇总了场景 C 上四级公开参数推理模型的受控对比。在同等 5 轮预算下，闭环净增益 $\Delta = V_2 - V_{1\text{rs5}}$（每臂 $n=6$）依次为：\code{qwen3:4b} \textbf{$-4/6$}（0/6 vs.\ 4/6）、\code{qwen3:8b} \textbf{$+1/6$}（3/6 vs.\ 2/6）、\code{deepseek-flash} \textbf{$+2/6$}（3/6 vs.\ 1/6）、\code{kimi-k3.1-pro} \textbf{$+4/6$}（4/6 vs.\ 0/6）。必须严格声明：\textbf{此结果属于探索性跨阶梯观察，绝不能宣称为受控单调 Scaling Law}——原因包括三点：（1）四档跨越三家厂商、不同 MoE/Dense 架构与各自官方解码规范（尤其 \code{deepseek-flash} 组内 \code{V1\_rs5} 为 $T=0.7$ 而 \code{V2} 为 $T=0.0$）；（2）$n=6$ 的 Wilson 95\% 置信区间极宽且四档互相重叠；（3）局部反直觉机制在 4B 处凸显——\code{qwen3:4b} 在 \code{V1\_rs5} 下凭高采样方差 3/3 抽中可行解并由 \code{best-so-far} 锁盘，反而领先于其 \code{V2} 反馈下的 0/6，反映出过小模型接收报错后容易陷入过度保守的微调僵局（Capability Floor）。与此同时，\code{kimi-k3.1-pro} 在无反馈 \code{template} 的 21 轮中 100\% 盲选 \code{hnsw} 致 0/6，而接入纯数值反馈后跃升至 4/6（\code{free}/\code{template} 各 2/3），证明强先验大模型极度依赖真实硬件闭环打破“默认选 HNSW”的惯性；此外其获胜中位 QPS（1,013.9）反低于 \code{deepseek-flash}（4,711.9），说明更大参数模型倾向用更保守的 \code{nprobe} 换取更高召回安全裕度而非压榨极限吞吐。
+
+\begin{table*}[t]
+  \centering
+  \caption{场景 C 四级推理模型前沿对比（\code{enron\_30k}，$R\ge 0.85, M\le 70$\,MB，\code{omp=8}）及底部 \code{qwen2.5-coder} 非推理预实验附注行}
+  \label{tab:frontier_c}
+  \renewcommand{\arraystretch}{1.08}
+  \setlength{\tabcolsep}{3.5pt}
+  \resizebox{\textwidth}{!}{%
+  \scriptsize
+  \begin{tabular}{@{}l l l c c c c c c c@{}}
+    \toprule
+    \textbf{批次} & \textbf{模型 (总/激活)} & \textbf{模式} & \textbf{合并 $k/6$} & \textbf{Wilson 95\% CI} & \textbf{free / tmpl} & \textbf{$\Delta(V_2-V_{1\text{rs5}})$} & \textbf{胜局 QPS} & \textbf{均 Token (思考)} & \textbf{来源} \\
+    \midrule
+    \multirow{2}{*}{\code{exp\_v1}} & \multirow{2}{*}{\code{qwen3:4b} (4B/4B)} & \code{V1\_rs5} & 4/6 (66.7\%) & [30.0, 90.3] & 1/3 \;/\; 3/3 & -- & 3,482.2 & 33,255 (27,952) & est+ \\
+     &  & \code{V2} & 0/6 (0.0\%) & [0.0, 39.0] & 0/3 \;/\; 0/3 & \textbf{$-$4/6} & -- & 32,961 (26,229) & est+ \\
+    \midrule
+    \multirow{2}{*}{\code{exp\_v1}} & \multirow{2}{*}{\code{qwen3:8b} (8.2B/8.2B)} & \code{V1\_rs5} & 2/6 (33.3\%) & [9.7, 70.0] & 2/3 \;/\; 0/3 & -- & 1,770.9 & 29,016 (23,675) & est \\
+     &  & \code{V2} & 3/6 (50.0\%) & [18.8, 81.2] & 1/3 \;/\; 2/3 & \textbf{$+$1/6} & 2,582.1 & 22,102 (16,298) & est \\
+    \midrule
+    \multirow{2}{*}{\code{exp\_v1}} & \multirow{2}{*}{\code{deepseek-flash} (552B/16B)} & \code{V1\_rs5} & 1/6 (16.7\%) & [3.0, 56.4] & 1/3 \;/\; 0/3 & -- & 6,572.5 & 26,287 (20,747) & api \\
+     &  & \code{V2} & 3/6 (50.0\%) & [18.8, 81.2] & 1/3 \;/\; 2/3 & \textbf{$+$2/6} & 4,711.9 & 38,403 (32,666) & api \\
+    \midrule
+    \multirow{2}{*}{\code{frontier}} & \multirow{2}{*}{\code{kimi-k3.1-pro} (2.8T/104B)} & \code{V1\_rs5} & 0/6 (0.0\%) & [0.0, 39.0] & 0/3 \;/\; 0/3 & -- & -- & 39,228 (33,682) & api \\
+     &  & \code{V2} & \textbf{4/6} (66.7\%) & [30.0, 90.3] & 2/3 \;/\; 2/3 & \textbf{$+$4/6} & 1,013.9 & 46,777 (40,749) & api \\
+    \midrule
+    \rowcolor{softbg} \code{pilot}$^\ddagger$ & \code{qwen2.5-coder:3b} (3B) & \code{V2} (free) & 0/1 & $n=1$ 预实验 & 0/1 \;/\; -- & -- & -- & 7,258 (0) & none \\
+    \rowcolor{softbg} \code{pilot}$^\ddagger$ & \code{qwen2.5-coder:7b} (7B) & \code{V2} (free/tmpl) & 0/1, 0/1 & $n=1$ 预实验 & 0/1 \;/\; 0/1 & -- & -- & 7,408 / 6,882 (0) & none \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \vspace{2pt}
+  {\raggedright\tiny 注：\code{V0/V1} 在场景 C 除 \code{qwen3:4b} \code{V0} 1/6 外其余全部 0/6（完整 19 行见 \code{outputs/reports/table3\_scenario\_c\_frontier.md}）；$^\ddagger$ 预实验非推理行仅作历史选型动机，\textbf{严格剔除出所有统计分母}；\code{deepseek-flash} 存在 \code{V1\_rs5}($T=0.7$) 与 \code{V2}($T=0.0$) 组内采样差异。\par}
+\end{table*}
+
+\textbf{逐轮案例测试过程与反 Cherry-Picking 全量审计。} 为直观展示 Agent 的逐轮自修正过程，图~\ref{fig:frontier}(b) 统一按固定编号 \code{s43} 抽样呈现四档模型各一条真实轨迹录像（绝非平均路径）：
+\begin{itemize}
+  \item \textbf{\code{qwen3:4b}（\code{tmpl s43}，差 0.46\,MB 惜败）}：首轮即选对 \code{ivf\_sq8}，但 5 轮仅在 72.28 $\to$ 70.46 $\to$ 71.53\,MB 间小步微调，最终以 0.46\,MB 之差落败；
+  \item \textbf{\code{qwen3:8b}（\code{tmpl s43}，跨家族破局）}：前 4 轮依次撞穿 \code{HNSW}、\code{IVF-Flat}、\code{IVF-PQ}、\code{Exact} 内存墙且全程零截断，第 5 轮切入 \code{ivf\_sq8} 以 66.17\,MB、\code{FQPS=2,582.1} 翻盘；
+  \item \textbf{\code{deepseek-flash}（\code{tmpl s43}，双障自愈）}：首轮 \code{HNSW} 爆内存 $\to$ 第 2 轮 \code{IVF-PQ} 仍超 93\,MB $\to$ 第 3 轮过度思考满 12,288 截断 $\to$ 第 4 轮从截断反馈恢复，切至 \code{ivf\_sq8}（\code{FQPS=4,628.3}）过线；
+  \item \textbf{\code{kimi-k3.1-pro}（\code{free s43}，三段自修正）}：经历 \code{HNSW} $\to$ \code{PQ} $\to$ 第 3 轮截断 $\to$ 第 4 轮切对 \code{SQ8} 但召回偏低 $\to$ 第 5 轮调大 \code{nprobe} 过线（\code{FQPS=1,010.9}）；反例 \code{tmpl s44} 则因 3/5 轮触及 12,288 截断（总耗 61,175 tokens）呈现典型的 Overthinking 翻车。
+\end{itemize}
+
+为杜绝单局案例造成以偏概全，表~\ref{tab:24runs} 给出场景 C 全部 24 局 \code{V2} 轨迹的客观行为频率。可见云端两档（$n=12$）具有高度一致的主流规律：12/12（100\%）首轮全撞 \code{HNSW} 内存墙、9/12（75\%）遇 12,288 截断、7 个赢局中 5/7 走 \code{HNSW $\to$ PQ $\to$ \dots $\to$ SQ8} 路线；而 \code{qwen3:8b} 零截断且 5/6 局均发现了 \code{ivf\_sq8}（另两赢局仅需 2--3 轮，\code{s43} 路径偏长）；至于 \code{qwen3:4b}，\code{s43} 仅代表其最可惜的一种死法，其余 5 局主表现为乱跳、截断（3/6）与解析错（1/6）。
+
+\begin{table}[t]
+  \centering
+  \caption{场景 C 全部 24 局 \code{V2} 轨迹行为频率统计（反 Cherry-Picking 全量审计）}
+  \label{tab:24runs}
+  \renewcommand{\arraystretch}{1.12}
+  \scriptsize
+  \begin{tabular}{@{}l c c c c@{}}
+    \toprule
+    \textbf{模型 ($n=6$)} & \textbf{胜率} & \textbf{R1 选 \code{HNSW}} & \textbf{遇截断} & \textbf{试过 \code{SQ8}} \\
+    \midrule
+    \code{qwen3:4b} & 0/6 & 2/6 & 3/6 & 3/6 \\
+    \code{qwen3:8b} & 3/6 & 4/6 & \textbf{0/6} & \textbf{5/6} \\
+    \code{deepseek-flash} & 3/6 & 6/6 & 5/6 & 4/6 \\
+    \code{kimi-k3.1-pro} & 4/6 & 6/6 & 4/6 & 4/6 \\
+    \midrule
+    云端合计 ($n=12$) & 7/12 & \textbf{12/12} & 9/12 & 8/12 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{端云耗时差异的物理归因：显存带宽瓶颈}
+\label{subsec:bandwidth}
+
+主实验中本地 \code{qwen3:4b/8b} 完成 72 格各耗时约 5 小时，而云端 \code{deepseek-flash} 仅需 53.5 分钟。按真实输出速度（\code{completion\_tokens / llm\_latency}）测算，本地 \code{qwen3:4b}（权重约 2.5\,GB）达 63.2--64.0\,tok/s，\code{qwen3:8b}（权重约 5.0\,GB）达 41.4--42.5\,tok/s，显著低于云端 \code{deepseek-flash}（206.8\,tok/s）与 \code{kimi-k3.1-pro}（98.4\,tok/s）。
+
+这一差距并非软件部署低效（两模型均 100\% 驻留 GPU），而是单路自回归解码（$\text{batch\_size}=1$）的物理本质——\textbf{访存带宽密集型（Memory-Bandwidth Bound）}而非算力密集型。每生成一个 Token，GPU 必须将全部模型权重与当前 KV Cache 从显存搬运至片上缓存一次，理论解码速率受限于：
+\begin{equation}
+  v_{\mathrm{dec}}\;(\text{tok/s}) \propto \frac{\mathrm{BW}_{\mathrm{mem}}}{B_{\mathrm{weight}} + B_{\mathrm{KV}}}.
+  \label{eq:bw}
+\end{equation}
+其中 $\mathrm{BW}_{\mathrm{mem}}$ 为显存峰值带宽，$B_{\mathrm{weight}}$ 与 $B_{\mathrm{KV}}$ 分别为量化权重与 KV Cache 字节数。实验主机 RTX 4060 Laptop（128-bit GDDR6）理论峰值带宽仅 \textbf{256\,GB/s}，实测 64 与 42\,tok/s 已逼近该移动显卡 60\%--75\% 的有效带宽天花板。由式~\eqref{eq:bw} 可推知，若将硬件升级为 1,008\,GB/s 级高带宽桌面显卡（约 3.9$\times$ 带宽），同等本地 \code{qwen3:4b/8b} 吞吐可近似线性提升至 150--250+\,tok/s，在零隐私外泄前提下直接追平云端 API；同时端到端延迟取决于“思考总长度 $\div$ 解码速度”，如在场景 C \code{V2} 下 \code{qwen3:8b} 均耗仅 22,102 tokens（远低于云端 38,403--46,777 tokens），未来结合思考预算截断与投机解码可从分子、分母双向提速。
+
+% ---------------------------------------------------------------------
+\section{局限性、结论与展望}
+\label{sec:conclusion}
+
+\subsection{有效性威胁与诚实边界}
+\label{subsec:limitations}
+
+为避免结论外推失真，本实验明确声明以下五项局限性：（1）\textbf{查询形态与真值口径}：通道 1 的 200 条语义查询由 Holdout 邮件拼接构造，贴近“以文搜文/RAG 召回”而非真人短关键词，且 Recall@10 为相对 \code{Exact} 的近似重合率而非人工相关性标注；（2）\textbf{小样本统计功效与非确定性编号}：受单卡 11 小时实测耗时制约，主矩阵单格 $n=3$（场景聚合 $n=6$），Wilson 区间较宽，且大模型 \code{s42/s43/s44} 未传 API \code{seed}，不主张 API 级逐 bit 复现；（3）\textbf{跨厂解码差异}：四级模型遵循各自官方思考采样规范（含 \code{deepseek-flash} 组内 $T=0.0$ 与 $0.7$ 差异），故不宣称受控单调 Scaling Law；（4）\textbf{硬件与操作系统绑定}：全部 \code{peak\_wset} 强绑定单一 Windows GPU 主机（Linux 容器内存基线不同，4--5\,MB 隔离带不可跨 OS 混跑）；（5）\textbf{实用定位边界}：本 Agent 适用于一次性离线建库与未知硬件约束探索（分钟级），一旦最优索引落盘，线上检索完全脱离大模型运行于毫秒级。
+
+\subsection{核心结论与展望}
+\label{subsec:summary}
+
+本文围绕资源受限私有邮件检索任务，打通了“高维嵌入几何诊断—六类检索引擎机制—防作弊隔离沙箱—端云闭环实证”完整链条，得到三点可复用结论：
+\begin{enumerate}
+  \item \textbf{几何诊断先于盲目选型}：Enron 向量 217 维的高内生维度使 \code{IVF-PQ} 在低 $m$ 下召回塌方、大 $m$ 下在线内存反涨，引入逐维 8-bit 量化的 \code{IVF-SQ8} 实现了在线工作集反降 17.89\,MB 的关键破局。
+  \item \textbf{评测隔离与 \code{best-so-far} 是闭环有效的前提}：双阶段子进程隔绝了 341\,MB 建库尖峰对 61\,MB 在线内存的污染，父进程独立打分阻断真值作弊，而确定性 \code{best-so-far} 将重采样高达 50\% 的回退率降至 0\%。
+  \item \textbf{反馈闭环存在清晰的容量门槛与场景边界}：常规场景靠轻量规则即可胜任；严苛内存场景下，4B 本地模型触及反馈能力下限（$\Delta=-4/6$），而 8B 本地推理模型配合四项 Harness 工程修复已能在场景 C 追平云端 \code{deepseek-flash}（均 3/6），2.8T 旗舰则依托反馈实现从 0/6 到 4/6 的最大净跃迁（$\Delta=+4/6$）。
+\end{enumerate}
+
+后续工作计划沿三个方向推进：在同一 \code{qwen3} 权重上关闭思考模式补跑严格消融以剥离基座代际因素；在 \code{BaseEngine} 扩展槽接入外部嵌入式向量数据库（如 Chroma）检验跨后端迁移能力；探索自适应思考长度预算控制器，抑制云端大模型在长迭代中的 Overthinking 截断损耗。
+
+% ---------- References ----------
+\bibliographystyle{unsrt}
+\renewcommand{\refname}{\normalsize\bfseries\color{navy} 参考文献}
+{\fontsize{7.2pt}{8.4pt}\selectfont
+\let\oldthebibliography\thebibliography
+\renewcommand{\thebibliography}[1]{%
+  \oldthebibliography{#1}%
+  \setlength{\itemsep}{1.2pt}%
+  \setlength{\parskip}{0pt}%
+}
+\bibliography{refs}
+}
+
+% =====================================================================
+% APPENDIX: 2 PAGES (Arabic 11..12)
+% =====================================================================
+\clearpage
+\appendix
+\section{核心算法与安全隔离精选代码}
+\label{app:code}
+
+为便于审阅系统核心实现（完整源码见随附压缩包），以下节选四处关键模块的真实核心逻辑。
+
+\subsubsection*{A.1 严格 AST 导入与属性白名单（\code{src/sandbox\_ast.py}）}
+\begin{lstlisting}
+ALLOWED_IMPORTS = frozenset({
+    "numpy", "faiss", "math", "time",
+    "json", "typing", "collections", "re"
+})
+# Walk AST: block system/IO imports & all "__" dunder escapes
+for node in ast.walk(tree):
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            root = alias.name.split(".")[0]
+            if root not in ALLOWED_IMPORTS:
+                errors.append(f"Forbidden import: {alias.name}")
+    elif isinstance(node, ast.Attribute):
+        if node.attr.startswith("__") or node.attr in FORBIDDEN_ATTRS:
+            errors.append(f"Forbidden attr: {node.attr}")
+    elif isinstance(node, ast.Name):
+        if node.id.startswith("__") or node.id in FORBIDDEN_NAMES:
+            errors.append(f"Forbidden name: {node.id}")
+\end{lstlisting}
+
+\subsubsection*{A.2 Stage B 零真值隔离与防缓存重排}
+核心实现位于 \code{src/bridge\_worker.py}：
+\begin{lstlisting}
+def _bridge_worker_serve(config: dict[str, Any]):
+    if "vectors_path" in config:
+        raise ValueError("never pass vectors_path")
+    if "gt_path" in config:
+        raise ValueError("never pass gt_path")
+    faiss.omp_set_num_threads(int(config.get("omp_threads", 8)))
+    ns = _exec_generated(Path(config["code_path"]))
+    index = _read_faiss_index(Path(config["index_path"]))
+    # Warmup with random unit vectors, permute timing reps
+    def _run_one_rep(rep_idx: int) -> float:
+        if rep_idx == 0:
+            q_b = np.ascontiguousarray(query_vectors.copy())
+            ret = ns["search_index"](index, q_b, k)
+            canonical_indices = _extract_indices_from_ret(ret)
+        else:
+            perm = rng.permutation(n_queries)
+            q_b = np.ascontiguousarray(query_vectors[perm].copy())
+            _extract_indices_from_ret(ns["search_index"](index, q_b, k))
+\end{lstlisting}
+
+\subsubsection*{A.3 增补引擎 \code{IVF-SQ8} 建库核心（\code{src/engines/ivf\_sq8.py}）}
+\begin{lstlisting}
+quantizer = faiss.IndexFlatL2(dim)
+index = faiss.IndexIVFScalarQuantizer(
+    quantizer, dim, effective["nlist"],
+    faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2,
+)
+index.train(vecs)
+index.add(vecs)
+index.nprobe = effective["nprobe"]
+\end{lstlisting}
+
+\subsubsection*{A.4 通道 2 元数据预过滤与 RRF 融合（\code{src/engines/bm25\_hybrid.py}）}
+\begin{lstlisting}
+rrf_scores: dict[int, float] = {}
+for rank, doc_idx in enumerate(vec_ids, start=1):
+    rrf_scores[doc_idx] = rrf_scores.get(doc_idx, 0.0) + 1.0 / (rrf_k + rank)
+for rank, doc_idx in enumerate(bm25_ids, start=1):
+    rrf_scores[doc_idx] = rrf_scores.get(doc_idx, 0.0) + 1.0 / (rrf_k + rank)
+fused = sorted(
+    rrf_scores.items(), key=lambda item: (-item[1], item[0])
+)[:k_int]
+\end{lstlisting}
+
+\subsubsection*{A.5 门控判别与 \code{best-so-far} 早停逻辑（\code{src/agent\_loop.py}）}
+\begin{lstlisting}
+bucket, bucket_detail = classify_failure_bucket(
+    classify_input, r_target=r_target_f,
+    m_limit=m_limit_f, b_limit=b_limit_f,
+    oracle_best_feasible_qps=oracle if oracle > 0 else None,
+    oracle_ratio=0.50,
+)
+feedback_text = format_metric_only_feedback(
+    bucket, bucket_detail, feedback_metrics, max_chars=600
+)
+will_continue = round_num < rounds_budget
+if canonical_mode == "V2" and eff_early_stop and bucket == "SUCCESS":
+    will_continue = False  # Early-stop on first SUCCESS; else deliver best
+\end{lstlisting}
+
+\section{一键复现指南与补充明细索引}
+\label{app:repro}
+
+\subsubsection*{B.1 仓库目录结构}
+\begin{lstlisting}[language={},numbers=none]
+private-email-retrieval-agent/
+|-- SPEC.md, TASKS.md, README.md    # 契约与说明
+|-- src/
+|   |-- profiler.py                 # 体检与 PCA
+|   |-- engines/                    # 6 类检索引擎
+|   |   exact,hnsw,ivf_flat,ivf_pq,ivf_sq8,bm25
+|   |-- evaluator.py                # 双阶段评测器
+|   |-- sandbox_ast.py              # AST 白名单
+|   |-- bridge_worker.py            # Stage A/B 桥接
+|   |-- baselines/                  # 非 LLM 基线
+|   |-- agent_loop.py, reporter.py  # 闭环与报表
+|-- scripts/                        # 基准与矩阵脚本
+|-- tests/                          # 114 项单测
+|-- outputs/{baselines,runs,figures,reports}/
+|-- report/{main.tex,refs.bib,OUTLINE.md}
+\end{lstlisting}
+
+\subsubsection*{B.2 核心环境要点与一键复现命令}
+核心依赖为 Python 3.12、PyTorch (CUDA)、\code{faiss-cpu}、\code{rank-bm25}、\code{sentence-transformers}、\code{openai}、\code{psutil} 与 \code{pytest}；本地 Ollama 推理模型须设置服务端环境变量 \code{OLLAMA\_CONTEXT\_LENGTH=12288}、\code{OLLAMA\_FLASH\_ATTENTION=1}、\code{OLLAMA\_KV\_CACHE\_TYPE=q8\_0}、\code{OLLAMA\_MAX\_LOADED\_MODELS=1}，云端密钥通过 \code{.env} 注入（严禁入库）。
+
+\begin{lstlisting}[language=bash,numbers=none]
+# 1. 运行全部 114 项单元、隔离与统计契约测试
+pytest tests -v
+
+# 2. 冻结 Enron 3k/30k 快照并复现 Phase 1 帕累托与非 LLM 基线
+python scripts/prepare_data.py
+python scripts/run_baselines.py
+
+# 3. 复现主矩阵 (216 格) 与场景 C 前沿切片 (24 格, 支持断点续跑)
+python scripts/run_experiments.py --staged --resume
+python scripts/run_experiments.py --scenarios C --models kimi-k3.1-pro \
+  --out-dir outputs/runs/exp_v1_frontier_scenC --resume
+
+# 4. 从冻结轨迹重新导出全部 4 图 3 表及 supplementary 明细 CSV
+python -m src.reporter --dpi 300
+\end{lstlisting}
+
+\subsubsection*{B.3 补充统计明细文件索引（\code{outputs/reports/}）}
+\begin{itemize}
+  \item \code{table1\_channel2\_bm25.csv}：通道 2 全部 16 行类型拆解（含 \code{mean\_recall\_at\_k}）；
+  \item \code{table2\_ablation\_and\_economics.csv} 与 \code{table2\_failure\_buckets.csv}：主矩阵 216 局透视表与分场景/分桶排除台账；
+  \item \code{table3\_scenario\_c\_frontier.csv}：场景 C 全部 16 组四级模型行及 3 条 \code{qwen2.5-coder} 预实验附注行；
+  \item \code{supplementary/all\_cells\_80.csv} 与 \code{failure\_buckets\_all\_cells.csv}：全 80 格（含 \code{pass@1/pass@3/pass\textasciicircum 3}）完整细目与四级 \code{V2-V1\_rs5} 配对差明细。
+\end{itemize}
+
+\subsubsection*{B.4 双版本 PDF 编译命令（脱敏与提交分离）}
+\begin{lstlisting}[language=bash,numbers=none]
+# 公开匿名版 (report/main.pdf, 可安全入库)
+cd report && xelatex main.tex && bibtex main && xelatex main.tex && xelatex main.tex
+# 课程提交版 (report/report_submission.pdf, 自动加载本地 author_local.tex)
+xelatex -jobname=report_submission "\def\usepersonalauthor{1}\input{main.tex}"
+\end{lstlisting}
+
+\end{document}

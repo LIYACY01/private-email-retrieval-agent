@@ -131,6 +131,9 @@
 
 ## Phase 4：报告撰写、文数审计与打包提交（Day 11–16：01/06–01/12）
 
-- [ ] **T4.1 撰写中文期末报告**（`report/main.tex`，XeLaTeX `ctexart`：3 页单栏前置 + 10 页双栏正文 + 2 页附录，9 图 3 表）— **开写前必先读取 [report/OUTLINE.md](report/OUTLINE.md) 与 [report/WRITING_NOTES.md](report/WRITING_NOTES.md)**；封面个人身份信息通过被 `.gitignore` 排除的 `report/author_local.tex` 条件注入，默认构建安全匿名 `report/main.pdf`，课程提交使用 `-jobname=report_submission` 生成被忽略的 `report/report_submission.pdf`。
+- [x] **T4.1 撰写中文期末报告**（[report/main.tex](report/main.tex) + [report/refs.bib](report/refs.bib)，XeLaTeX `ctexart`：3 页单栏前置 + 10 页双栏正文 + 2 页附录，共 **15 页**）
+  - **产出与双版本脱敏编译**：`report/main.pdf`（公开匿名版，`15` 页，`MAIN_ANY_PII=False`）与 `report/report_submission.pdf`（被 `.gitignore` 排除的课程提交版，`15` 页，自动加载本地私有 `report/author_local.tex` 完整渲染封面信息）。
+  - **内容与图表覆盖**：严格执行 [report/OUTLINE.md](report/OUTLINE.md)，嵌入 6 张冻结实测图（PCA 内生维、PQ vs SQ8 & Stage A/B 内存倒挂、Fig 1–4）+ 3 张原生 TikZ 矢量图（6 引擎原理对比、系统闭环与 GT 隔离架构、评测与 4 类互斥失败桶瀑布图）+ 3 张冻结主表（严格拆列 Phase 1/Phase 3 QPS、`MAIN_ALL 216` vs `FRONTIER_C 24` 分母隔离、`table1_channel2_bm25.md` 冻结耗时、底部 `qwen2.5-coder` `n=1` 附注行）+ 场景 C 24 局全量频率表与 13 篇 BibTeX 文献；附录 A/B 收录 5 段真实核心源码与一键复现指南。
+  - **自检与脱敏验收**：`xelatex` + `bibtex` 0 错误、0 缺失字符、0 未定义/未引用标签；`latex-thesis-zh` `deai_check.py` 痕迹仅 `1.6%–1.7%`；逐页视觉预览确认 15 页版面与 3 张 TikZ 无重叠截断；`TEX_SANITIZE_HITS=0`（未触碰 `outputs/`，待进入 `T4.2` 独立跨模型盲审）。
 - [ ] **T4.2 Gate 3 独立文数一致性审计** — 逐条对照报告正文数字与 `outputs/` 原始 JSON，清零偏差。
 - [ ] **T4.3 整理一键复现入口与 `README.md` 并打包提交** — 确认无 `.env` / `.local_data/` 残留，2027-01-12 前提交完成。
