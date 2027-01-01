@@ -131,6 +131,6 @@
 
 ## Phase 4：报告撰写、文数审计与打包提交（Day 11–16：01/06–01/12）
 
-- [ ] **T4.1 撰写 6–8 页中文期末报告**（`report/`，XeLaTeX PDF 或 Word）— **开写前必先读取 [report/WRITING_NOTES.md](report/WRITING_NOTES.md)**（沉淀的 Qwen2.5 非推理对照、4 项本地推理系统工程避坑与 Phase 1/2 反直觉实证均已锚定原始 JSON）。
+- [ ] **T4.1 撰写中文期末报告**（`report/main.tex`，XeLaTeX `ctexart`：3 页单栏前置 + 10 页双栏正文 + 2 页附录，9 图 3 表）— **开写前必先读取 [report/OUTLINE.md](report/OUTLINE.md) 与 [report/WRITING_NOTES.md](report/WRITING_NOTES.md)**；封面个人身份信息通过被 `.gitignore` 排除的 `report/author_local.tex` 条件注入，默认构建安全匿名 `report/main.pdf`，课程提交使用 `-jobname=report_submission` 生成被忽略的 `report/report_submission.pdf`。
 - [ ] **T4.2 Gate 3 独立文数一致性审计** — 逐条对照报告正文数字与 `outputs/` 原始 JSON，清零偏差。
 - [ ] **T4.3 整理一键复现入口与 `README.md` 并打包提交** — 确认无 `.env` / `.local_data/` 残留，2027-01-12 前提交完成。

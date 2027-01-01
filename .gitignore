@@ -31,7 +31,11 @@ desktop.ini
 .idea/
 .vscode/
 
-# LaTeX build intermediates (keep final .tex and .pdf)
+# Local personal author identity and personal-submission PDFs (never commit PII)
+report/author_local.tex
+report/*_submission.pdf
+
+# LaTeX build intermediates (keep final .tex and public .pdf)
 *.aux
 *.log
 *.out
@@ -41,3 +45,4 @@ desktop.ini
 *.synctex.gz
 *.bbl
 *.blg
+*.xdv
