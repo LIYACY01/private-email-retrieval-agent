@@ -1,6 +1,6 @@
-# SPEC.md (v1.0.3) — 私有邮件检索系统 Agent（任务 4.1）
+# SPEC.md (v1.0.4) — 私有邮件检索系统 Agent（任务 4.1）
 
-> **状态**：`v1.0.3（Phase 2 实测校准定稿：锁定方案 X 全推理三档主矩阵 qwen3:4b / qwen3:8b / deepseek-flash × free & template 双模式一等对照；保留 qwen2.5-coder:3b/7b 预实验非推理对照；合入 Ollama ctx=12288、Qwen3 非贪心采样、reasoning 提取与 Block 3 防膨胀修复）`。
+> **状态**：`v1.0.4（在保持方案 X 216 格全推理主矩阵 100% 冻结不变的基础上，新增独立隔离的「场景 C 云端旗舰上限补充切片」：经 OpenCode Go OpenAI 兼容接口接入月之暗面 kimi-k3.1-pro，构成 4.0B → 8.2B → 552B(16B active) → 2.8T(104B active) 四级公开参数阶梯，结果落盘 outputs/runs/exp_v1_frontier_scenC/，不污染主矩阵）`。
 > **对应课程要求**：《机器学习理论》期末报告任务 4.1（截止 **2027-01-12**；核心算法设计或分析 ≥ 5 页；提交 Word/PDF + 完整可复现代码）。
 
 ---
@@ -155,7 +155,12 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
 - **三档全推理主矩阵模型梯度（`free` 与 `template` 双模式一等并列，同一套冻结矩阵产出双维度对比）**：
   1. **本地 4B 推理（消费级轻量下限）**：Ollama `qwen3:4b`（Q4_K_M，开启 `OLLAMA_CONTEXT_LENGTH=12288` + `OLLAMA_FLASH_ATTENTION=1` + `OLLAMA_KV_CACHE_TYPE=q8_0`，实测 `3.64 GB` VRAM，`100% GPU`；采样遵循 Qwen3 Thinking 官方推荐 `temperature=0.6`, `top_p=0.95`, `top_k=20`，`max_tokens=8192`）；
   2. **本地 8B 推理（消费级 8 GB 甜点档）**：Ollama `qwen3:8b`（Q4_K_M，同上服务配置，实测 `5.75 GB` VRAM，`100% GPU`；同上采样与 `max_tokens=8192`）；
-  3. **云端强推理（天花板标杆）**：OpenAI 兼容 API `deepseek-flash`（`.env` 注入，`max_tokens=12288`）。
+  3. **云端强推理（主矩阵云端标杆）**：OpenAI 兼容 API `deepseek-flash`（即 DeepSeek V4.1 Flash，稀疏 MoE 总参数 ~552B / Decode 激活 ~16B，`.env` 注入，`V0/V1/V2 temperature=0.0`、`V1_resample5 temperature=0.7`，`max_tokens=12288`）。
+- **定向补充切片——场景 C 跨厂商云端旗舰上限（Isolated Scenario C Frontier Ceiling，24 格）**：
+  - **动机**：主矩阵 `deepseek-flash` 在场景 A、B 已拿到 `48/48 (100%)` 饱和满分，所有区分度集中在严苛内存约束的场景 C；为检验闭环反馈对更大体量跨厂商旗舰是否仍具增量价值，新增独立隔离切片 **`outputs/runs/exp_v1_frontier_scenC/`**（绝不混写或污染 `exp_v1/` 216 格主矩阵）。
+  - **选定模型与四级公开参数阶梯**：通过 OpenCode Go OpenAI 兼容端点（`provider="opencode"`，零数据留存 `zdr=True, training=False`）接入月之暗面旗舰 **`kimi-k3.1-pro`**（稀疏 LatentMoE 总参数 ~2.8T / 激活 104B），与主矩阵三档构成 **4.0B → 8.2B → 552B (16B active) → 2.8T (104B active)** 的四级全公开参数阶梯。
+  - **控制变量与解码规范披露**：与 `deepseek-flash` 严格共享相同的 Prompt、AST 沙箱、双阶段隔离评测、`max_rounds=5` 与 `max_tokens=12288`；因 `kimi-k3.1-pro` 服务端锁定思考采样（与 `qwen3:4b/8b` 遵循官方非贪心推荐 `T=0.6` 同属“遵循各推理模型官方解码规范”），请求省略 `temperature`/`top_p` 并在轨迹与报告表中显式标注。
+  - **覆盖范围**：仅跑场景 C 完整 24 格（`4 modes × 2 codegen × 3 seeds`），正式放量前必须先跑 1 格冒烟核对 `reasoning_tokens`、截断率与配额消耗。
 - **保留预实验非推理对照（Pilot Non-Reasoning Diagnostic，不占主矩阵）**：完整保留 `qwen2.5-coder:3b` 与 `qwen2.5-coder:7b` 在场景 C 的实测轨迹（`outputs/runs/t2_4_smoke_v2/` & `t2_4_smoke_v3/`），在论文中作为本地选型演进动机与“无独立测试时思考通道（Test-Time Compute）的小模型容易陷入同族局部调参”的实证旁证（并诚实披露输出格式禁令与代际混杂边界，详见 `report/WRITING_NOTES.md`）。
 - **三套核心对比视角**：
   - **对比 1（全离线本地推理 Scaling）**：`qwen3:4b` vs `qwen3:8b`——控制同代全推理家族与离线隐私前提，量化参数规模与测试时思考预算对 `free`/`template` 成功率与 QPS 的影响；

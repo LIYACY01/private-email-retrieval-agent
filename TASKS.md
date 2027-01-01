@@ -97,8 +97,9 @@
     - 账单与分模型耗时：`qwen3:4b` 4 格 `384.6s`（`26,988 tok` / 思考 `22,818`，场景 C `template` 1 轮 `SUCCESS` `FQPS=979.72`）；`qwen3:8b` 4 格 `381.1s`（`19,158 tok` / 思考 `14,974`，场景 A 双模式 `SUCCESS`）；`deepseek-flash` 4 格 `62.9s`（`12,537 tok` / 思考 `8,158`，场景 A 双模式 `SUCCESS`；总计 `58,683 tok` / 思考 `45,950`）；
     - **T3.2 全 216 格实测外推预算**：单本地模型约 `180–216` 轮 → `qwen3:4b` 约 **`4.8–5.8h`**、`qwen3:8b` 约 **`4.5–5.7h`**（双本地合计约 **`9.3–11.5h`**，建议按模型分两次或整夜挂机跑）；云端 `deepseek-flash` 约 **`0.8–1.4h`**（约 `550k–850k` tokens）；
     - 复跑与报表验收：`--pilot --check-status` 精确报 `completed=12/12`；`--pilot --resume` **`1.08s` 跳过 12/12 格（0 次 Ollama 启动）**；喂给 `python -m src.reporter` 导出至 `.local_data/pilot_t3_1_report/`，**`valid_runs=12, excluded_total=0, warnings=0`**，全部 13 个产物（3 图 PNG+PDF、3 表 MD+CSV、`summary.json`）均非空；脱敏扫描新增文件 `0 HITS`。
-- [ ] **T3.2 运行完整受控矩阵（方案 X：3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档全推理模型 `qwen3:4b / qwen3:8b / deepseek-flash` × `free & template` 双模式 × 3 次重复；保留 `qwen2.5-coder:3b/7b` 预实验对照）**
+- [ ] **T3.2a 运行主实验完整受控矩阵（216 格，落盘 `outputs/runs/exp_v1/`）** — 方案 X：3 场景 × `{V_const, V_rand5, V_rule, V0, V1, V1-resample×5, V2}` × 三档全推理模型 `qwen3:4b / qwen3:8b / deepseek-flash` × `free & template` 双模式 × 3 次重复；保留 `qwen2.5-coder:3b/7b` 预实验对照。
   - **2027-01-04 硬止损检查点**：检查全矩阵进度与失败桶分布（按 T3.1 实测校准：双本地模型串行挂机约 `9.3–11.5h`、云端约 `0.8–1.4h`），`qwen3:4b` 与 `qwen3:8b` 严格串行卸载运行。
+- [ ] **T3.2b 定向补充：场景 C 跨厂商云端旗舰上限（24 格，独立落盘 `outputs/runs/exp_v1_frontier_scenC/`）** — 经 `provider="opencode"` 接入 `kimi-k3.1-pro`（2.8T MoE / 104B 激活，零数据留存 `zdr=True`，`max_tokens=12288`，遵循官方固定思考采样），与主矩阵三档构成四级全公开参数阶梯；须待 `T3.2a` 跑满 `216/216` 停稳后，先过全量 `pytest` + 1 格冒烟验收再放量 24 格（绝不与 `T3.2a` 并发抢 CPU）。
 - [ ] **T3.3 导出全部 300 DPI 核心 3 图 2 表并冻结数据** — 挑出场景 C「专家 vs Agent 轨迹对照」样本；打 Tag **`v3-exp-frozen`**。
 
 ---

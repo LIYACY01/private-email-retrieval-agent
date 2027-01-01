@@ -70,6 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         choices=(
             "cloud",
+            "opencode",
             "ollama",
             "ollama_7b",
             "ollama_3b",

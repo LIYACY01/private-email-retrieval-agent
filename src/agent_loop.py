@@ -1417,7 +1417,7 @@ def _get_field(obj: Any, key: str, default: Any = None) -> Any:
 
 def _sanitize_secret_text(text: str) -> str:
     s = sanitize_trace_text(str(text))
-    s = re.sub(r"\bsk-[A-Za-z0-9_\-]{6,}\b", "[REDACTED]", s)
+    s = re.sub(r"\b(?:oc_)?sk[_-][A-Za-z0-9_\-]{6,}\b", "[REDACTED]", s)
     s = re.sub(
         r"(?i)(api[_-]?key|authorization|bearer)\s*[:=]\s*\S+",
         r"\1=[REDACTED]",
@@ -1462,7 +1462,7 @@ def call_llm_with_retry(
     *,
     client: Any,
     model: str,
-    temperature: float,
+    temperature: float | None = 0.0,
     top_p: float | None = None,
     max_tokens: int = 4096,
     max_retries: int = 3,
@@ -1492,9 +1492,10 @@ def call_llm_with_retry(
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if temperature is not None:
+            kwargs["temperature"] = float(temperature)
         if top_p is not None:
             kwargs["top_p"] = float(top_p)
         if extra_body is not None:
@@ -1581,16 +1582,23 @@ def call_llm_with_retry(
 
 
 def create_openai_client(
-    base_url: str, api_key: str, *, timeout_s: float = 120.0
+    base_url: str,
+    api_key: str,
+    *,
+    timeout_s: float = 120.0,
+    default_headers: dict[str, str] | None = None,
 ) -> Any:
     import openai
 
-    return openai.OpenAI(
-        base_url=base_url,
-        api_key=api_key,
-        timeout=timeout_s,
-        max_retries=0,
-    )
+    kwargs: dict[str, Any] = {
+        "base_url": base_url,
+        "api_key": api_key,
+        "timeout": timeout_s,
+        "max_retries": 0,
+    }
+    if default_headers:
+        kwargs["default_headers"] = dict(default_headers)
+    return openai.OpenAI(**kwargs)
 
 
 def resolve_llm_config(
@@ -1609,11 +1617,24 @@ def resolve_llm_config(
         pass
 
     prov = str(provider).strip().lower()
+    default_headers: dict[str, str] | None = None
     if prov == "cloud":
         resolved_url = base_url or os.environ.get("LLM_BASE_URL")
         resolved_key = api_key or os.environ.get("LLM_API_KEY")
         resolved_model = model or os.environ.get("LLM_MODEL")
         extra_body = None
+    elif prov == "opencode":
+        resolved_url = (
+            base_url
+            or os.environ.get("OPENCODE_BASE_URL")
+            or "https://opencode.ai/inference/go/openai/v1"
+        )
+        resolved_key = api_key or os.environ.get("OPENCODE_API_KEY")
+        resolved_model = (
+            model or os.environ.get("OPENCODE_MODEL") or "kimi-k3.1-pro"
+        )
+        extra_body = None
+        default_headers = {"x-opencode-session": "ses_ml_email_agent"}
     elif prov in ("ollama", "ollama_7b"):
         resolved_url = (
             base_url
@@ -1666,6 +1687,7 @@ def resolve_llm_config(
         "base_url": resolved_url,
         "api_key": resolved_key,
         "extra_body": extra_body,
+        "default_headers": default_headers,
     }
 
 
@@ -1677,12 +1699,19 @@ DEFAULT_MAX_TOKENS_CLOUD = 12288
 DEFAULT_MAX_TOKENS_OLLAMA = 4096
 DEFAULT_MAX_TOKENS_OLLAMA_REASONING = 8192
 DEFAULT_LLM_TIMEOUT_CLOUD = 180.0
+DEFAULT_LLM_TIMEOUT_OPENCODE = 240.0
 DEFAULT_LLM_TIMEOUT_OLLAMA = 300.0
 
 
 def is_qwen3_reasoning_model(model: str | None) -> bool:
     """Return True if ``model`` refers to a Qwen3 thinking/reasoning model."""
     return "qwen3" in str(model or "").strip().lower()
+
+
+def is_fixed_sampling_model(model: str | None) -> bool:
+    """Return True if ``model`` enforces fixed server-side thinking sampling."""
+    m = str(model or "").strip().lower()
+    return m.startswith("kimi-k3") or m.startswith("minimax-m4")
 
 
 def default_max_tokens_for_provider(
@@ -1702,15 +1731,19 @@ def default_llm_timeout_for_provider(provider: str) -> float:
     prov = str(provider).strip().lower()
     if prov.startswith("ollama"):
         return DEFAULT_LLM_TIMEOUT_OLLAMA
+    if prov == "opencode":
+        return DEFAULT_LLM_TIMEOUT_OPENCODE
     return DEFAULT_LLM_TIMEOUT_CLOUD
 
 
 def default_sampling_for_model(
     canonical_mode: str, model: str | None = None
-) -> tuple[float, float | None]:
-    """Return ``(temperature, top_p)`` respecting Qwen3 non-greedy thinking rules."""
+) -> tuple[float | None, float | None]:
+    """Return ``(temperature, top_p)`` respecting vendor reasoning decoding rules."""
     if is_qwen3_reasoning_model(model):
         return 0.6, 0.95
+    if is_fixed_sampling_model(model):
+        return None, None
     if canonical_mode == "V1_resample5":
         return 0.7, None
     return 0.0, None
@@ -2198,6 +2231,7 @@ def run_agent(
                 str(resolved_cfg.get("base_url") or ""),
                 str(resolved_cfg.get("api_key") or ""),
                 timeout_s=eff_llm_timeout_s,
+                default_headers=resolved_cfg.get("default_headers"),
             )
         except Exception as exc:
             err = ConfigError(
@@ -2729,9 +2763,11 @@ __all__ = [
     "DEFAULT_MAX_TOKENS_OLLAMA",
     "DEFAULT_MAX_TOKENS_OLLAMA_REASONING",
     "DEFAULT_LLM_TIMEOUT_CLOUD",
+    "DEFAULT_LLM_TIMEOUT_OPENCODE",
     "DEFAULT_LLM_TIMEOUT_OLLAMA",
     "UNPARSED_RECENT_MAX_CHARS",
     "is_qwen3_reasoning_model",
+    "is_fixed_sampling_model",
     "default_max_tokens_for_provider",
     "default_llm_timeout_for_provider",
     "default_sampling_for_model",

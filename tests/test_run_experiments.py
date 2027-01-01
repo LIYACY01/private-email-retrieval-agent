@@ -809,3 +809,25 @@ def test_staged_matrix_auto_audits_heals_infra_and_isolates_stage_errors(
     # Every local Ollama manager stopped cleanly leaving VRAM empty
     assert all(srv.loaded == {} for srv in servers)
 
+
+def test_opencode_frontier_model_specs_and_24_cell_slice(tmp_path: Path) -> None:
+    spec = exp.resolve_model_spec("kimi-k3.1-pro")
+    assert spec.model == "kimi-k3.1-pro"
+    assert spec.provider == "opencode"
+    assert spec.is_local is False
+    assert exp.resolve_model_spec("kimi") == spec
+    assert exp.resolve_model_spec("glm-5.3").provider == "opencode"
+
+    # Default Option X matrix remains 216 cells untouched
+    default_cells = exp.build_experiment_matrix(out_dir=tmp_path)
+    assert len(default_cells) == 216
+
+    # Targeted Scenario C frontier matrix = 24 cells
+    frontier_cells = exp.build_experiment_matrix(
+        out_dir=tmp_path,
+        scenarios=("C",),
+        models=("kimi-k3.1-pro",),
+    )
+    assert len(frontier_cells) == 24
+    assert all(c.provider == "opencode" and not c.is_local for c in frontier_cells)
+

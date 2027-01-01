@@ -194,6 +194,18 @@ _MODEL_SPECS: dict[str, ModelSpec] = {
     "deepseek-flash": ModelSpec(
         model="deepseek-flash", provider="cloud", is_local=False
     ),
+    "kimi-k3.1-pro": ModelSpec(
+        model="kimi-k3.1-pro", provider="opencode", is_local=False
+    ),
+    "kimi-k3.2-flash": ModelSpec(
+        model="kimi-k3.2-flash", provider="opencode", is_local=False
+    ),
+    "glm-5.3": ModelSpec(
+        model="glm-5.3", provider="opencode", is_local=False
+    ),
+    "glm-5.4": ModelSpec(
+        model="glm-5.4", provider="opencode", is_local=False
+    ),
     "qwen2.5-coder:7b": ModelSpec(
         model="qwen2.5-coder:7b", provider="ollama_7b", is_local=True
     ),
@@ -215,6 +227,16 @@ _MODEL_ALIASES: dict[str, str] = {
     "deepseek_flash": "deepseek-flash",
     "cloud": "deepseek-flash",
     "flash": "deepseek-flash",
+    "kimi-k3.1-pro": "kimi-k3.1-pro",
+    "kimi_k3.1_pro": "kimi-k3.1-pro",
+    "k3.1-pro": "kimi-k3.1-pro",
+    "kimi": "kimi-k3.1-pro",
+    "kimi-k3.2-flash": "kimi-k3.2-flash",
+    "kimi_k3.2_flash": "kimi-k3.2-flash",
+    "glm-5.3": "glm-5.3",
+    "glm_5.3": "glm-5.3",
+    "glm-5.4": "glm-5.4",
+    "glm_5.4": "glm-5.4",
     "qwen2.5-coder:7b": "qwen2.5-coder:7b",
     "qwen2.5-coder_7b": "qwen2.5-coder:7b",
     "ollama_7b": "qwen2.5-coder:7b",

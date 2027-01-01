@@ -1127,3 +1127,75 @@ def test_qwen3_reasoning_extraction_think_strip_block3_cap_and_defaults() -> Non
     assert "FORMAT_GUARD:" in user_text
     assert len(user_text) < 4800
     assert UNPARSED_RECENT_MAX_CHARS == 400
+
+
+def test_opencode_fixed_sampling_omits_temperature_and_redacts_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.agent_loop import (
+        DEFAULT_LLM_TIMEOUT_OPENCODE,
+        DEFAULT_MAX_TOKENS_CLOUD,
+        _sanitize_secret_text,
+        call_llm_with_retry,
+        default_llm_timeout_for_provider,
+        default_max_tokens_for_provider,
+        default_sampling_for_model,
+        is_fixed_sampling_model,
+        resolve_llm_config,
+    )
+
+    assert is_fixed_sampling_model("kimi-k3.1-pro") is True
+    assert is_fixed_sampling_model("kimi-k3.2-flash") is True
+    assert is_fixed_sampling_model("deepseek-flash") is False
+    assert is_fixed_sampling_model("glm-5.3") is False
+    assert default_sampling_for_model("V2", "kimi-k3.1-pro") == (None, None)
+    assert default_sampling_for_model("V1_resample5", "kimi-k3.1-pro") == (None, None)
+    assert default_max_tokens_for_provider("opencode", "kimi-k3.1-pro") == DEFAULT_MAX_TOKENS_CLOUD
+    assert default_llm_timeout_for_provider("opencode") == DEFAULT_LLM_TIMEOUT_OPENCODE
+
+    monkeypatch.setenv("OPENCODE_BASE_URL", "https://opencode.ai/inference/go/openai/v1")
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc_sk_unit_test_secret_123456")
+    cfg = resolve_llm_config(provider="opencode", model="kimi-k3.1-pro")
+    assert cfg["base_url"] == "https://opencode.ai/inference/go/openai/v1"
+    assert cfg["model"] == "kimi-k3.1-pro"
+    assert cfg["default_headers"] == {"x-opencode-session": "ses_ml_email_agent"}
+
+    scrubbed = _sanitize_secret_text("auth failed for oc_sk_unit_test_secret_123456")
+    assert "oc_sk_unit_test_secret_123456" not in scrubbed
+    assert "[REDACTED]" in scrubbed
+
+    seen_kwargs: list[dict[str, Any]] = []
+
+    class FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            seen_kwargs.append(kwargs)
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content="OK", reasoning_content="think"),
+                        finish_reason="stop",
+                    )
+                ],
+                usage=SimpleNamespace(
+                    prompt_tokens=100,
+                    completion_tokens=60,
+                    total_tokens=160,
+                    completion_tokens_details=SimpleNamespace(reasoning_tokens=45),
+                ),
+                model="kimi-k3.1-pro",
+            )
+
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    resp = call_llm_with_retry(
+        [{"role": "user", "content": "hi"}],
+        client=fake_client,
+        model="kimi-k3.1-pro",
+        temperature=None,
+        top_p=None,
+        max_tokens=12288,
+    )
+    assert "temperature" not in seen_kwargs[0]
+    assert "top_p" not in seen_kwargs[0]
+    assert seen_kwargs[0]["max_tokens"] == 12288
+    assert resp.reasoning_tokens == 45
+    assert resp.reasoning_tokens_source == "api"
