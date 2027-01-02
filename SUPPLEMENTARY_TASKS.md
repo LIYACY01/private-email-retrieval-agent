@@ -1,7 +1,7 @@
 # SUPPLEMENTARY_TASKS.md — 期末报告“满配版”补充实验与理论加固任务书
 
 > **定位**：基于终稿盲审排查出的 **5 项理论/统计/题单闭合瑕疵**，在不破坏既有冻结基线（`v3-exp-frozen`：216 格主矩阵 + 24 格场景 C 旗舰切片 + 114 项单元测试）的前提下，通过**独立隔离补充实验 + 严密统计检验 + 终端业务图文交付补齐**，将报告打磨至《机器学习理论》课程顶配水准。
-> **当前时间裕度**：距 `2027-01-12` 截止尚有约 10 天；全套补充实验总计约 **9.0–10.5 小时机器运行时间**（其中约 8.2–9.3 小时为本地 RTX 4060 免费自动挂机，可按 `8B` / `4B` 分两段跑；云端 API 增量开销 **< ¥2 元**）。`kimi-k3.1-pro` 暂维持 `n=6` 独立上限锚点，是否扩充留待后续决定（见 `MEMO.md`）。
+> **当前时间裕度**：距 `2027-01-12` 截止尚有约 10 天；全套补充实验总计约 **12.2–13.7 小时机器运行时间**（其中约 8.2–9.3 小时为本地 RTX 4060 免费自动挂机，分 `8B` / `4B` 两段跑；`deepseek-flash` 云端增量 `< ¥2 元` 已完成；`kimi-k3.1-pro` 定向补跑 **`V1_resample5 + V2` 共 28 格**预计约 **`3.2 h` / `~$11.1`**，分两批避开 OpenCode Go `5h $12` 滚动窗口限流；`kimi` `V0/V1` 维持 `n=6`）。
 > **推进方式**：每次新开对话只需复制对应任务底部的**「新对话一键启动提示词」**（完成 `TS.0` 挂入 `TASKS.md` 后，也可直接输入 `继续` 或 `继续 TS.x`），每完成一个 Task 必须停下等待验收，严禁跨任务越权连跑。
 
 ---
@@ -13,6 +13,7 @@
    - 机理与敏感性基准 JSON：`outputs/baselines/supp_*.json`
    - 同温控参切片（`deepseek-flash`, `T=0.6`）：`outputs/runs/exp_v1_supp_ds_t06_scenC/`
    - 场景 C 扩样本切片（主矩阵三档 `qwen3:4b` / `qwen3:8b` / `deepseek-flash` 全对称追加 `seeds 45..51`，共 168 格，与既有 `42..44` 72 格凑齐 `10` 次重复 = 每臂 `n=20`）：`outputs/runs/exp_v1_supp_scenC_ext/`
+   - 旗舰上限核心对决扩样本切片（`kimi-k3.1-pro` 场景 C 追加 `V1_resample5 + V2` `seeds 45..51` 共 28 格，与 `exp_v1_frontier_scenC/` 中 12 格凑齐 `n=20/arm`；`V0/V1` 保持 `n=6`）：`outputs/runs/exp_v1_supp_frontier_scenC_ext/`
    - 补充与单查询演示图表：`outputs/figures/report/fig_supp_*.{png,pdf}`、`outputs/figures/report/fig_demo_*.{png,pdf}`、`outputs/reports/table_supp_*.{md,csv}`、`outputs/reports/demo_*.md`
 3. **向后兼容与单测全绿**：对 `scripts/run_experiments.py` 或 `src/reporter.py` 的任何扩展必须保持默认参数行为与既有 `114 passed` 单元测试 100% 兼容，新增逻辑须补齐对应 `pytest` 单测。
 4. **硬件口径唯一性与诚实汇报**：所有向量化、FAISS 子进程内存/吞吐评测与本地 Ollama 推理必须在**同一台 GPU 实验主机**（i9-13900HX + 15.8 GB RAM + RTX 4060 Laptop 8 GB）上执行；扩充至 `n=20/arm` 后**无论双侧精确检验 `p` 值是否 `< 0.05`，必须如实汇报全部种子结果，严禁挑种子或删改轨迹**。
@@ -29,6 +30,7 @@
 | **`TS.2`** | **实验 E1 + E4(云端)**：调度器 `--temperature` 透传 + `deepseek-flash` 场景 C 同温切片（`T=0.6`）与基线扩充至 `n=20` | **瑕疵 #3**（消除端云 `T=0.6` vs `T=0.0` 温度混杂）+ **瑕疵 #2 云端侧** | ~35–45 min｜~¥1.5–2 | 2 格冒烟 → `--check-status` 零 `INFRA/CONFIG_ERROR` + `pytest` |
 | **`TS.3`** | **实验 E4(本地 8B)**：场景 C 本地 `qwen3:8b` 追加 `seeds 45..51` 扩充至每臂 `n=20`（56 格） | **瑕疵 #2 核心**（解决 `8B` `n=6` 统计功效不足，冲刺精确检验显著性） | ~4.3–5.0 h 挂机｜¥0 | Ollama `100% GPU` & `ctx=12288` 探活 + `56/56` 零报错落盘 |
 | **`TS.3b`** | **实验 E4(本地 4B)**：场景 C 本地 `qwen3:4b` 追加 `seeds 45..51` 扩充至每臂 `n=20`（56 格） | **瑕疵 #2 对称性补齐**（消除主矩阵样本量不对称，正式检验 4B `V2 vs V1_rs5` 负增益反转） | ~3.9–4.3 h 挂机｜¥0 | Ollama `100% GPU` & `ctx=12288` 探活 + 目录 `168/168` 零报错落盘 |
+| **`TS.3c`** | **实验 E5(旗舰 `kimi`)**：场景 C `kimi-k3.1-pro` 仅补 **`V1_resample5 + V2`** 追加 `seeds 45..51`（**28 格**，分 2 批避开 `5h $12` 限流） | **旗舰上限闭环检验**（把 `kimi` `V2 vs V1_rs5` 从 `n=6` 升至 `n=20/arm`；暂不补 `V0/V1`） | ~3.2 h（2 窗）｜`~$11.1` OpenCode Go | `--dry-run` → 分批 `--resume` → `28/28` 零报错 + 脱敏 `0 HITS` |
 | **`TS.4`** | **实验 E3 + 统计汇总**：单任务端到端“图文检索结果”交付实例 + `n=20` Fisher 精确检验报表与补充图导出 | **瑕疵 #5**（补齐题单任务 4.1 终端业务图文输出与一键 CLI）+ 固化统计证据 | ~25 min｜0 Token | `pytest` 全绿 + **Gate 2b-supp**（DeepSeek Pro 盲审统计与 Fisher 检验代码） |
 | **`TS.5`** | 终稿 `report/main.tex` 五处硬伤全量闭环修订 + 四道 Gate 3 独立盲审复验 | **瑕疵 #1–#5 全量闭环**（含 `V0/V1` 契约定义、静态画像零单轮增益剖析、Poisson-Binomial 说明） | ~45 min｜微量审稿额度 | **Gate 3**（DeepSeek Pro 文数盲审 + 去 AI 味体检 + 双视觉 PDF 版面终审） |
 | **`TS.6`** | 衔接 `T4.3`：更新 `README.md`、一键复现终验、全仓脱敏扫描与最终打包 | 交付收口（`v4-final-submission`） | ~20 min｜0 Token | `pytest` 全绿 + 脱敏扫描 `0 HITS` + 提交包清单核验 |
@@ -143,16 +145,48 @@
 
 ---
 
+### [ ] `TS.3c`（实验 E5 旗舰上限核心对决）：场景 C `kimi-k3.1-pro` 补跑 `V1_resample5 + V2`（`seeds 45..51`, 28 格）
+
+- **目标**：针对已锁定的 2.8T 旗舰上限模型 `kimi-k3.1-pro`，**仅扩充核心闭环对决臂 `V1_resample5` 与 `V2`**（`seeds 45..51`，共 **28 格**），与冻结 `exp_v1_frontier_scenC/` 中既有 `s42..s44`（12 格）合成为精确 **`n=20/arm`**（10 `free` + 10 `template`），正式检验旗舰闭环净增益（原 `V2 4/6` vs `V1_rs5 0/6`）。`V0/V1` 因既有均为 `0/6`（信息增量极低）暂维持 `n=6` 独立参考，**暂不执行，留待用户自行按需启动**。
+- **涉及目录（严禁写回冻结的 `exp_v1_frontier_scenC/`）**：
+  - 独立新目录：`outputs/runs/exp_v1_supp_frontier_scenC_ext/`（满配 **`28`** 格：`V2` 14 格 + `V1_resample5` 14 格）。
+- **额度与分批纪律（避开 OpenCode Go 滚动窗口限流）**：
+  - OpenCode Go 对 `kimi-k3.1-pro` 设共享滚动限额：`5h $12` / `周 $30` / `月 $60`（按 `T3.2b` 实测 `~$5.56 / 24 格` 外推，并预留 `±15%–20%` 截断波动）。
+  - 28 格合计估算 **`~$11.1`**（`~1.20M` tok，约占 `5h` 窗口 **`92%`**、周池 **`36.9%`**、月池 **`18.5%`**、总耗时 **`~3.2 h`**），贴近 `5h $12` 红线，**必须拆为两批执行（两批之间等待 5h 窗口重置）**：
+    1. **批次 A（先跑 `V2` 14 格，`~0.65M` tok、`~$6.0`、`~50%` 5h 窗口、`~10.1%` 月池、预计 `~1.5 h`）**：
+       ```bash
+       python scripts/run_experiments.py --models kimi-k3.1-pro --scenarios C \
+         --modes V2 --codegen-modes free template \
+         --seeds 45 46 47 48 49 50 51 \
+         --out-dir outputs/runs/exp_v1_supp_frontier_scenC_ext --resume
+       ```
+    2. **批次 B（待 5h 窗口重置后跑 `V1_resample5` 14 格，`~0.55M` tok、`~$5.0`、`~42%` 5h 窗口、`~8.4%` 月池、预计 `~1.7 h`）**：
+       ```bash
+       python scripts/run_experiments.py --models kimi-k3.1-pro --scenarios C \
+         --modes V1_resample5 --codegen-modes free template \
+         --seeds 45 46 47 48 49 50 51 \
+         --out-dir outputs/runs/exp_v1_supp_frontier_scenC_ext --resume
+       ```
+- **具体步骤**：
+  1. 执行两批前分别先跑 `--dry-run` 核验计划格数恰好为 **`14` 格**；并确认 `.env` 中 OpenCode Go 密钥可用且剩余 `5h` 额度 `>= 60%`（留足波动缓冲；建议后台文件重定向日志防止 SSH 断管）。
+  2. 沿用 `provider="opencode"` 固定思考采样（自动省略 `temperature`/`top_p`、`max_tokens=12288`、`llm_timeout_s=240s`），零更改代码。
+  3. 两批完成后执行 `--check-status` 核验 `outputs/runs/exp_v1_supp_frontier_scenC_ext/` 下满配 **`28/28` completed、`0 INFRA_ERROR`、`0 CONFIG_ERROR`**，确认 `exp_v1_frontier_scenC/` 仍为 `24` 格零改动、全量 `reasoning_tokens_sources=['api']`、脱敏扫描 **`0 HITS`**。
+- **验收标准**：`28/28` 零报错落盘；如实汇报合并 `s42..s51` 后 `kimi-k3.1-pro` 的 `V1_resample5` 与 `V2` 分层/合并 `k/20`、截断率及实扣额度对照估算偏差。
+- **新对话一键启动提示词**：
+  > 请按工作区规则完成冷启动并读取 `SUPPLEMENTARY_TASKS.md`，本次只执行 **`TS.3c`（`kimi-k3.1-pro` 场景 C 核心对决 `V1_resample5 + V2` 追加 `seeds 45..51` 共 28 格；按 5h 窗口限制先跑批次 A `V2` 14 格，待我确认窗口额度重置后再跑批次 B `V1_resample5` 14 格）**。先 `--dry-run` 核验格数再执行，完成后核验目录状态、`exp_v1_frontier_scenC/` 零改动与脱敏 `0 HITS`，更新 `TASKS.md` 并停下等我验收。
+
+---
+
 ### [ ] `TS.4`（实验 E3 + 统计检验汇总）：单任务端到端“图文检索结果”交付实例 + `n=20` 精确统计检验报表导出
 
 - **目标**：补齐题单任务 4.1 要求的终端“输出图文检索结果（图片和表格）”展示实例与单任务一键 CLI（瑕疵 **#5**），并用无懈可击的精确非参数统计检验（双侧 Fisher 精确检验 + 配对符号检验）固化 `TS.2 + TS.3` 的全量数据（衔接 **Gate 2b-supp** 代码盲审）。
 - **涉及文件**：
   - 新增/扩展脚本：
     1. `scripts/run_demo_query.py`（或为 `scripts/run_agent.py` 增加 `--query-index` + `--render-query-report-dir` 轻量选项）：串联“Agent 闭环选出最优可行索引（或复用一次真实单任务运行）→ 对指定邮件查询检索 Top-10 → 调用 `src/reporter.py` 已有的 `render_topk_table_markdown`（强制 `redact_pii=True, include_body_preview=False` 防隐私外泄）、`plot_timeline_distribution` 与 `plot_pca_scatter` 输出图文检索结果”；
-    2. `scripts/export_supp_stats.py`（或在 `src/reporter.py` 中新增独立导出函数，**严禁改动默认 `python -m src.reporter --dpi 300` 产出的原 4 图 3 表文件名与主矩阵 216 格口径**）：合并 `exp_v1`（场景 C `s42..s44` 共 72 格）、`exp_v1_supp_scenC_ext`（`qwen3:4b`/`qwen3:8b`/`deepseek-flash` `s45..s51` 共 168 格）与 `exp_v1_supp_ds_t06_scenC`（同温 `s42..s51` 共 20 格），严格去重并校验无交叉污染（`kimi-k3.1-pro` 保持 `n=6` 独立前沿锚点单独展示，不混入 `n=20` 分母），执行 `SPEC.md` v1.0.7 五项审校加固计算：
+    2. `scripts/export_supp_stats.py`（或在 `src/reporter.py` 中新增独立导出函数，**严禁改动默认 `python -m src.reporter --dpi 300` 产出的原 4 图 3 表文件名与主矩阵 216 格口径**）：合并 `exp_v1`（场景 C `s42..s44` 共 72 格）、`exp_v1_supp_scenC_ext`（`qwen3:4b`/`qwen3:8b`/`deepseek-flash` `s45..s51` 共 168 格）、`exp_v1_supp_ds_t06_scenC`（同温 `s42..s51` 共 20 格），以及（若 `TS.3c` 已完成）`exp_v1_frontier_scenC`（`V1_rs5 + V2` `s42..s44` 共 12 格）+ `exp_v1_supp_frontier_scenC_ext`（`s45..s51` 共 28 格）→ `kimi-k3.1-pro` 核心对决 `n=20/arm`（`kimi` `V0/V1` 始终保持 `n=6` 独立参考，绝不混入 `n=20` 分母），严格去重并校验无交叉污染，执行 `SPEC.md` v1.0.8 五项审校加固计算：
        - **分层主视图与合并汇总（解 P1-A）**：以 **`free` `k/10` 与 `template` `k/10` 分层指标**（各附分层 Wilson 95% CI 与分层双侧 Fisher `p` 值）为主视图，并列合并 `k/20`（固定分层 Poisson-Binomial 汇总）、`pass@1`、`pass@5`、`pass^3`；
        - **三级门控校准与同机态配置重放（解 P0）**：针对 Windows 11 混合架构（`8P+16E`）SSH Session-0 后台服务默认 E 核调度与 P 核簇的 `~4.6×` 吞吐阶跃（`Recall@10` 与 `serving_peak_wset_mb` 零变化），并列输出 **`G1`（`≥ 786.22 QPS` Phase 1 冻结门控）**、**`G2`（`≥ 542.78 QPS` 同机态 `omp=8` 50% 门控）** 与 **`G0`（纯 `Recall>=0.85 ∧ Mem<=70 MB` 硬件无关可行率）** 三级达标计数；对唯一 `G0` 可行配置在单一固定核心亲和度下做确定性子进程重放校准，**禁止跨 P/E 核批次直接横比原始 `FQPS`**；
-       - **精确非参数检验主次层级（解 P1-C）**：以纯标准库 `math.comb` 超几何**双侧 Fisher 精确检验 `p` 值**为主检验（Primary Test），同 `trial_id` 配对精确二项符号检验 / McNemar 精确 `p` 值为辅助参考（Secondary Reference）；覆盖：`qwen3:8b V2` vs `deepseek-flash V0/V1/V1_rs5/V2@T0.0/V2@T0.6`，三档主矩阵模型各自的组内 `V2 vs V1_rs5`（拆列 `free` / `template` / 合并，含 `qwen3:4b` 负增益反转检验及 `V1_rs5 vs V1`），以及 `deepseek-flash V2 T=0.6 vs T=0.0`；
+       - **精确非参数检验主次层级（解 P1-C）**：以纯标准库 `math.comb` 超几何**双侧 Fisher 精确检验 `p` 值**为主检验（Primary Test），同 `trial_id` 配对精确二项符号检验 / McNemar 精确 `p` 值为辅助参考（Secondary Reference）；覆盖：`qwen3:8b V2` vs `deepseek-flash V0/V1/V1_rs5/V2@T0.0/V2@T0.6`，三档主矩阵模型各自的组内 `V2 vs V1_rs5`（拆列 `free` / `template` / 合并，含 `qwen3:4b` 负增益反转检验及 `V1_rs5 vs V1`），`deepseek-flash V2 T=0.6 vs T=0.0`，以及（若 `TS.3c` 已就绪）`kimi-k3.1-pro` 组内 `V2 vs V1_rs5`（`n=20 vs 20`）与 `kimi V2 vs deepseek-flash V2@{T0.0, T0.6}`；
        - **Equal-Call Token 经济学与双口径截断率（解 P1-C & P2）**：Token 统一并列 **`中位数 [min, max]`、均值**与**单位成功期望成本 `Tokens / Success`（$\sum \text{Tok}/N_{\text{succ}}$）**；截断统一并列**轮级截断率**与**局级受创率（`runs_with_>=1_trunc`）**；
   - 产出文件：
     - 业务图文实例：`outputs/reports/demo_single_query_topk.md` + `outputs/figures/report/fig_demo_query_results.{png,pdf}`（1×2 双子图：左为语料背景 vs Top-10 命中月度时间线分布，右为 2D PCA 语义投影散点图）
@@ -175,7 +209,7 @@
      - 嵌入 `TS.1` 的 `use_precomputed_table` 开关实测数据与 `fig_supp_memory_crossover.pdf`（`N = 10k→200k` 交叉曲线），明确给出内存反转成立的语料规模边界 $N < N^* \approx 10^5$。
   2. **核销瑕疵 #2（摘要、第 4.4 节式 5、第 5.3 节、第 6.1 节）**：
      - 在第 4.4 节式 (5) 后明确区分单格同分布试验与跨场景/跨模式聚合格的固定分层 **Poisson-Binomial** 性质（层内方差和 $\le n\bar{p}(1-\bar{p})$，故合并 Wilson 区间作为保守方差上界参考），并将 `V1_rs5` 准确界定为**等轮次（Equal-Call, 5-attempt）无反馈重采样对照**，补充 **`Tokens / Success`（单位成功期望 Token 成本）** 与**轮级 + 局级双口径截断率**；
-     - 在第 5.3 节与摘要/结论增补场景 C **`exp_v1` 三档模型全对称 `n=20/arm` 扩充对比结果，以 `free (n=10)` / `template (n=10)` 分层双侧 Fisher 精确检验为主视图**（提炼**「表征–反馈耦合效应」**：自由写码语法/截断噪声吞噬多轮调参红利，结构化模板剥离底层 API 噪声后释放显著闭环净增益；同时汇报 `qwen3:4b` 负增益反转、`qwen3:8b` 端云对比、`G1/G2/G0` 三级门控与混合架构 P/E 核会话吞吐校准；`kimi-k3.1-pro` 注明维持 `n=6` 独立前沿锚点）：**严格按实测 `p` 值决定措辞**——凡 `p < 0.05` 的对比附上精确 `p` 值保留“显著提升 / 显著下降”，凡 `p >= 0.05` 的对比一律改用诚实的“无统计显著差异 / 点估计趋势（`p = ...`）”，彻底杜绝统计越界。
+     - 在第 5.3 节与摘要/结论增补场景 C **`exp_v1` 三档模型全对称 `n=20/arm` 扩充对比结果，以 `free (n=10)` / `template (n=10)` 分层双侧 Fisher 精确检验为主视图**（提炼**「表征–反馈耦合效应」**：自由写码语法/截断噪声吞噬多轮调参红利，结构化模板剥离底层 API 噪声后释放显著闭环净增益；同时汇报 `qwen3:4b` 负增益反转、`qwen3:8b` 端云对比、`G1/G2/G0` 三级门控与混合架构 P/E 核会话吞吐校准；`kimi-k3.1-pro` 的 `V1_rs5/V2` 若已完成 `TS.3c` 则报 `n=20/arm`，其 `V0/V1` 始终注明维持 `n=6` 独立参考）：**严格按实测 `p` 值决定措辞**——凡 `p < 0.05` 的对比附上精确 `p` 值保留“显著提升 / 显著下降”，凡 `p >= 0.05` 的对比一律改用诚实的“无统计显著差异 / 点估计趋势（`p = ...`）”，彻底杜绝统计越界。
   3. **核销瑕疵 #3（表 4、第 5.3 节、摘要、结论 1）**：
      - 增补 `deepseek-flash` 场景 C `V2` 在同温 `T=0.6, top_p=0.95` 与原 `T=0.0` 的 `n=20 vs 20` 受控对照数据，**据实定性为“云端胜率对解码温度无统计显著敏感性（`11/20 vs 12/20, p=1.0000`；轮级截断 `28.1% vs 20.7%, p=0.2901`；均 Token `-17.0%`）”**，从而有力证伪“主实验受端云温度双标污染”的质疑，并解析 `T=0.6` 在 `free` 下跨族探索增多（`MEMORY_EXCEEDED` 上升）而在 `template` 下减少死磕（`8/10`）的失败桶迁移机理；同时对跨分词器及本地字符估算（`est` vs `api`）的 Token 对比使用“约省 XX%”并注明计量边界。
   4. **核销瑕疵 #4（第 4.1 / 4.3 / 4.4 节、表 2、第 5.2 节）**：
