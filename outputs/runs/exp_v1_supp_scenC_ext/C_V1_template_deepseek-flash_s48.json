@@ -1,0 +1,186 @@
+{
+  "scenario_id": "C",
+  "mode": "V1",
+  "codegen_mode": "template",
+  "provider": "cloud",
+  "model": "deepseek-flash",
+  "temperature": 0.0,
+  "top_p": null,
+  "max_tokens": 12288,
+  "llm_timeout_s": 180.0,
+  "seed": 48,
+  "constraints": {
+    "n_docs": 30000,
+    "dim": 384,
+    "k": 10,
+    "r_target": 0.85,
+    "m_limit": 70.0,
+    "b_limit": null
+  },
+  "oracle_best_feasible_qps": 1572.43,
+  "rounds_budget": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "prompt_chars": 3029,
+      "history_ledger_rows": 0,
+      "anti_deadlock_triggered": false,
+      "strategy_family": "ivf_sq8",
+      "strategy_key": "ivf_sq8:{\"nlist\": 1024, \"nprobe\": 256}",
+      "response_content": "{\"algorithm\":\"ivf_sq8\",\"params\":{\"nlist\":1024,\"nprobe\":256},\"reasoning\":\"IVF-SQ8 uses ~14 MB serving memory, well under 70 MB. With 1024 lists and 256 probes, it scans ~25% of the 30k 8-bit codes, retaining high recall on normalized high-dim vectors while avoiding full-vector scans and delivering strong effective QPS.\"}",
+      "reasoning_tokens": 7031,
+      "reasoning_tokens_source": "api",
+      "reasoning_chars": 23276,
+      "prompt_tokens": 961,
+      "completion_tokens": 7124,
+      "total_tokens": 8085,
+      "finish_reason": "stop",
+      "llm_latency_s": 37.0976,
+      "infra_retries": 0,
+      "parsed_ok": true,
+      "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 1024\nIVF_NPROBE = 256\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFScalarQuantizer(\n        quantizer, dim, IVF_NLIST, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2\n    )\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+      "template_decision": {
+        "algorithm": "ivf_sq8",
+        "params": {
+          "nlist": 1024,
+          "nprobe": 256
+        },
+        "reasoning": "IVF-SQ8 uses ~14 MB serving memory, well under 70 MB. With 1024 lists and 256 probes, it scans ~25% of the 30k 8-bit codes, retaining high recall on normalized high-dim vectors while avoiding full-vector scans and delivering strong effective QPS."
+      },
+      "eval_ok": true,
+      "eval_status": "OK",
+      "metrics": {
+        "recall_at_10": 0.9875,
+        "recall_at_k": 0.9875,
+        "serving_peak_wset_mb": 67.938,
+        "base_wset_mb": 48.449,
+        "base_rss_mb": 48.449,
+        "base_peak_wset_mb": 48.449,
+        "after_load_rss_mb": 62.035,
+        "serving_end_rss_mb": 67.938,
+        "build_time_s": 2.82223,
+        "build_peak_wset_mb": 194.457,
+        "effective_qps": 429.95,
+        "index_disk_mb": 12.7261,
+        "serving_wset_delta_mb": 19.489,
+        "serving_peak_delta_mb": 19.489,
+        "load_time_s": 0.055816,
+        "avg_search_s": 0.46517,
+        "thresholds": {
+          "r_target": 0.85,
+          "m_limit": 70.0,
+          "b_limit": null
+        }
+      },
+      "feasible_qps": 429.95,
+      "bucket": "SUBOPTIMAL_PARAMS",
+      "bucket_detail": "effective_qps=429.95 is below target throughput ratio (0.2734 < 0.50)",
+      "feedback_sent_to_next_round": null,
+      "is_best_so_far": true
+    }
+  ],
+  "rounds_used": 1,
+  "final_status": "COMPLETED",
+  "final_bucket": "SUBOPTIMAL_PARAMS",
+  "infra_error": null,
+  "final_best": {
+    "round": 1,
+    "strategy_family": "ivf_sq8",
+    "strategy_key": "ivf_sq8:{\"nlist\": 1024, \"nprobe\": 256}",
+    "template_decision": {
+      "algorithm": "ivf_sq8",
+      "params": {
+        "nlist": 1024,
+        "nprobe": 256
+      },
+      "reasoning": "IVF-SQ8 uses ~14 MB serving memory, well under 70 MB. With 1024 lists and 256 probes, it scans ~25% of the 30k 8-bit codes, retaining high recall on normalized high-dim vectors while avoiding full-vector scans and delivering strong effective QPS."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 1024\nIVF_NPROBE = 256\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFScalarQuantizer(\n        quantizer, dim, IVF_NLIST, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2\n    )\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "SUBOPTIMAL_PARAMS",
+    "bucket_detail": "effective_qps=429.95 is below target throughput ratio (0.2734 < 0.50)",
+    "feasible_qps": 429.95,
+    "metrics": {
+      "recall_at_10": 0.9875,
+      "recall_at_k": 0.9875,
+      "serving_peak_wset_mb": 67.938,
+      "base_wset_mb": 48.449,
+      "base_rss_mb": 48.449,
+      "base_peak_wset_mb": 48.449,
+      "after_load_rss_mb": 62.035,
+      "serving_end_rss_mb": 67.938,
+      "build_time_s": 2.82223,
+      "build_peak_wset_mb": 194.457,
+      "effective_qps": 429.95,
+      "index_disk_mb": 12.7261,
+      "serving_wset_delta_mb": 19.489,
+      "serving_peak_delta_mb": 19.489,
+      "load_time_s": 0.055816,
+      "avg_search_s": 0.46517,
+      "thresholds": {
+        "r_target": 0.85,
+        "m_limit": 70.0,
+        "b_limit": null
+      }
+    },
+    "feasible_qps_normalized": 0.2734
+  },
+  "final_last": {
+    "round": 1,
+    "strategy_family": "ivf_sq8",
+    "strategy_key": "ivf_sq8:{\"nlist\": 1024, \"nprobe\": 256}",
+    "template_decision": {
+      "algorithm": "ivf_sq8",
+      "params": {
+        "nlist": 1024,
+        "nprobe": 256
+      },
+      "reasoning": "IVF-SQ8 uses ~14 MB serving memory, well under 70 MB. With 1024 lists and 256 probes, it scans ~25% of the 30k 8-bit codes, retaining high recall on normalized high-dim vectors while avoiding full-vector scans and delivering strong effective QPS."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 1024\nIVF_NPROBE = 256\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFScalarQuantizer(\n        quantizer, dim, IVF_NLIST, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2\n    )\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "SUBOPTIMAL_PARAMS",
+    "bucket_detail": "effective_qps=429.95 is below target throughput ratio (0.2734 < 0.50)",
+    "feasible_qps": 429.95,
+    "metrics": {
+      "recall_at_10": 0.9875,
+      "recall_at_k": 0.9875,
+      "serving_peak_wset_mb": 67.938,
+      "base_wset_mb": 48.449,
+      "base_rss_mb": 48.449,
+      "base_peak_wset_mb": 48.449,
+      "after_load_rss_mb": 62.035,
+      "serving_end_rss_mb": 67.938,
+      "build_time_s": 2.82223,
+      "build_peak_wset_mb": 194.457,
+      "effective_qps": 429.95,
+      "index_disk_mb": 12.7261,
+      "serving_wset_delta_mb": 19.489,
+      "serving_peak_delta_mb": 19.489,
+      "load_time_s": 0.055816,
+      "avg_search_s": 0.46517,
+      "thresholds": {
+        "r_target": 0.85,
+        "m_limit": 70.0,
+        "b_limit": null
+      }
+    }
+  },
+  "first_success_round": null,
+  "early_stopped": false,
+  "regressed_after_success": false,
+  "total_prompt_tokens": 961,
+  "total_completion_tokens": 7124,
+  "total_reasoning_tokens": 7031,
+  "reasoning_tokens_sources": [
+    "api"
+  ],
+  "total_tokens": 8085,
+  "total_llm_latency_s": 37.0976,
+  "total_infra_retries": 0,
+  "created_at_utc": "2027-01-02T07:48:16.786387+00:00"
+}

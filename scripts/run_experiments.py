@@ -1282,6 +1282,8 @@ def run_matrix(
     cloud_base_url: str | None = None,
     eval_timeout_s: float = 60.0,
     llm_timeout_s: float | None = None,
+    temperature: float | None = None,
+    top_p: float | None = None,
     max_consecutive_config_errors: int = DEFAULT_MAX_CONSECUTIVE_CONFIG_ERRORS,
     max_consecutive_infra_errors: int = DEFAULT_MAX_CONSECUTIVE_INFRA_ERRORS,
     run_agent_fn: Callable[..., dict[str, Any]] = run_agent,
@@ -1428,8 +1430,8 @@ def run_matrix(
                         model=model_name,
                         base_url=cfg.get("base_url"),
                         api_key=cfg.get("api_key"),
-                        temperature=None,
-                        top_p=None,
+                        temperature=temperature,
+                        top_p=top_p,
                         max_tokens=eff_max_tokens,
                         max_rounds=None,
                         early_stop=True,
@@ -1567,6 +1569,8 @@ def run_staged_matrix(
     cloud_base_url: str | None = None,
     eval_timeout_s: float = 60.0,
     llm_timeout_s: float | None = None,
+    temperature: float | None = None,
+    top_p: float | None = None,
     max_consecutive_config_errors: int = DEFAULT_MAX_CONSECUTIVE_CONFIG_ERRORS,
     max_consecutive_infra_errors: int = DEFAULT_MAX_CONSECUTIVE_INFRA_ERRORS,
     stage_retry_passes: int = DEFAULT_STAGE_RETRY_PASSES,
@@ -1642,6 +1646,8 @@ def run_staged_matrix(
                 cloud_base_url=cloud_base_url,
                 eval_timeout_s=eval_timeout_s,
                 llm_timeout_s=llm_timeout_s,
+                temperature=temperature,
+                top_p=top_p,
                 max_consecutive_config_errors=max_consecutive_config_errors,
                 max_consecutive_infra_errors=max_consecutive_infra_errors,
                 run_agent_fn=run_agent_fn,
@@ -1691,6 +1697,8 @@ def run_staged_matrix(
                     cloud_base_url=cloud_base_url,
                     eval_timeout_s=eval_timeout_s,
                     llm_timeout_s=llm_timeout_s,
+                    temperature=temperature,
+                    top_p=top_p,
                     max_consecutive_config_errors=max_consecutive_config_errors,
                     max_consecutive_infra_errors=max_consecutive_infra_errors,
                     run_agent_fn=run_agent_fn,
@@ -1950,6 +1958,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional per-LLM-call HTTP timeout override (default: 300s local / 180s cloud).",
     )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="Optional sampling temperature override forwarded to run_agent (default: None).",
+    )
+    parser.add_argument(
+        "--top-p",
+        type=float,
+        default=None,
+        help="Optional nucleus sampling top_p override forwarded to run_agent (default: None).",
+    )
     return parser
 
 
@@ -2047,10 +2067,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.dry_run:
         status = inspect_matrix_status(cells, baselines_path=args.baselines_path)
         c = status["counts"]
+        sampling_note = ""
+        if args.temperature is not None or args.top_p is not None:
+            sampling_note = (
+                f", temperature={args.temperature}, top_p={args.top_p}"
+            )
         print(
             f"[dry-run] Planned {len(cells)} cell(s) -> {_display_path(out_dir)} "
             f"(resume={args.resume}, completed={c['completed']}, "
-            f"remaining={c['remaining']})",
+            f"remaining={c['remaining']}{sampling_note})",
             flush=True,
         )
         prev_model: str | None = None
@@ -2100,6 +2125,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             ollama_base_url=args.ollama_base_url,
             eval_timeout_s=args.timeout_s,
             llm_timeout_s=args.llm_timeout_s,
+            temperature=args.temperature,
+            top_p=args.top_p,
             max_consecutive_config_errors=args.max_consecutive_config_errors,
             max_consecutive_infra_errors=args.max_consecutive_infra_errors,
             stage_retry_passes=args.stage_retry_passes,
@@ -2117,6 +2144,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ollama_base_url=args.ollama_base_url,
         eval_timeout_s=args.timeout_s,
         llm_timeout_s=args.llm_timeout_s,
+        temperature=args.temperature,
+        top_p=args.top_p,
         max_consecutive_config_errors=args.max_consecutive_config_errors,
         max_consecutive_infra_errors=args.max_consecutive_infra_errors,
         keep_awake=keep_awake,

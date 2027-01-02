@@ -1,0 +1,245 @@
+{
+  "scenario_id": "C",
+  "mode": "V2",
+  "codegen_mode": "template",
+  "provider": "cloud",
+  "model": "deepseek-flash",
+  "temperature": 0.0,
+  "top_p": null,
+  "max_tokens": 12288,
+  "llm_timeout_s": 180.0,
+  "seed": 45,
+  "constraints": {
+    "n_docs": 30000,
+    "dim": 384,
+    "k": 10,
+    "r_target": 0.85,
+    "m_limit": 70.0,
+    "b_limit": null
+  },
+  "oracle_best_feasible_qps": 1572.43,
+  "rounds_budget": 5,
+  "rounds": [
+    {
+      "round": 1,
+      "prompt_chars": 3029,
+      "history_ledger_rows": 0,
+      "anti_deadlock_triggered": false,
+      "strategy_family": "hnsw",
+      "strategy_key": "hnsw:{\"M\": 32, \"efConstruction\": 200, \"efSearch\": 80}",
+      "response_content": "{\"algorithm\":\"hnsw\",\"params\":{\"M\":32,\"efConstruction\":200,\"efSearch\":80},\"reasoning\":\"HNSW keeps full 384-d vectors (~44 MB) plus a compact M=32 graph under 70 MB, while efSearch=80 targets Recall@10 >=0.85 with high effective QPS.\"}",
+      "reasoning_tokens": 511,
+      "reasoning_tokens_source": "api",
+      "reasoning_chars": 1679,
+      "prompt_tokens": 961,
+      "completion_tokens": 583,
+      "total_tokens": 1544,
+      "finish_reason": "stop",
+      "llm_latency_s": 3.8594,
+      "infra_retries": 0,
+      "parsed_ok": true,
+      "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nHNSW_M = 32\nHNSW_EF_CONSTRUCTION = 200\nHNSW_EF_SEARCH = 80\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    index = faiss.IndexHNSWFlat(dim, HNSW_M, faiss.METRIC_L2)\n    index.hnsw.efConstruction = HNSW_EF_CONSTRUCTION\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.hnsw.efSearch = HNSW_EF_SEARCH\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+      "template_decision": {
+        "algorithm": "hnsw",
+        "params": {
+          "M": 32,
+          "efConstruction": 200,
+          "efSearch": 80
+        },
+        "reasoning": "HNSW keeps full 384-d vectors (~44 MB) plus a compact M=32 graph under 70 MB, while efSearch=80 targets Recall@10 >=0.85 with high effective QPS."
+      },
+      "eval_ok": true,
+      "eval_status": "OK",
+      "metrics": {
+        "recall_at_10": 0.962,
+        "recall_at_k": 0.962,
+        "serving_peak_wset_mb": 105.984,
+        "base_wset_mb": 48.309,
+        "base_rss_mb": 48.309,
+        "base_peak_wset_mb": 48.309,
+        "after_load_rss_mb": 100.242,
+        "serving_end_rss_mb": 105.984,
+        "build_time_s": 3.64178,
+        "build_peak_wset_mb": 194.332,
+        "effective_qps": 11714.31,
+        "index_disk_mb": 51.7314,
+        "serving_wset_delta_mb": 57.675,
+        "serving_peak_delta_mb": 57.675,
+        "load_time_s": 0.101544,
+        "avg_search_s": 0.017073,
+        "thresholds": {
+          "r_target": 0.85,
+          "m_limit": 70.0,
+          "b_limit": null
+        }
+      },
+      "feasible_qps": 0.0,
+      "bucket": "MEMORY_EXCEEDED",
+      "bucket_detail": "serving_peak_wset_mb=105.98 > 70.00 MB (+35.98 MB)",
+      "feedback_sent_to_next_round": "Bucket: MEMORY_EXCEEDED. serving_peak_wset_mb=105.98 > 70.00 MB (+35.98 MB). metrics: Recall@10=0.9620, serving_peak_wset_mb=105.98, build_time_s=3.6418, effective_qps=11714.31.",
+      "is_best_so_far": false
+    },
+    {
+      "round": 2,
+      "prompt_chars": 3702,
+      "history_ledger_rows": 0,
+      "anti_deadlock_triggered": false,
+      "strategy_family": "ivf_sq8",
+      "strategy_key": "ivf_sq8:{\"nlist\": 256, \"nprobe\": 32}",
+      "response_content": "{\"algorithm\": \"ivf_sq8\", \"params\": {\"nlist\": 256, \"nprobe\": 32}, \"reasoning\": \"Full-precision options (exact/ivf_flat/hnsw) all keep 46 MiB of float32 vectors and exceeded the 70 MB serving cap; IVFSQ8 stores 8-bit codes (30000x384 B ~ 11.5 MiB + 0.4 MiB coarse centroids) so peak stays ~67 MiB, while nlist=256/nprobe=32 scans ~3.7k candidates with low SQ8 distance error for recall@10 comfortably above 0.85 at high QPS.\"}",
+      "reasoning_tokens": 9137,
+      "reasoning_tokens_source": "api",
+      "reasoning_chars": 29650,
+      "prompt_tokens": 1209,
+      "completion_tokens": 9286,
+      "total_tokens": 10495,
+      "finish_reason": "stop",
+      "llm_latency_s": 51.2822,
+      "infra_retries": 0,
+      "parsed_ok": true,
+      "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 256\nIVF_NPROBE = 32\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFScalarQuantizer(\n        quantizer, dim, IVF_NLIST, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2\n    )\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+      "template_decision": {
+        "algorithm": "ivf_sq8",
+        "params": {
+          "nlist": 256,
+          "nprobe": 32
+        },
+        "reasoning": "Full-precision options (exact/ivf_flat/hnsw) all keep 46 MiB of float32 vectors and exceeded the 70 MB serving cap; IVFSQ8 stores 8-bit codes (30000x384 B ~ 11.5 MiB + 0.4 MiB coarse centroids) so peak stays ~67 MiB, while nlist=256/nprobe=32 scans ~3.7k candidates with low SQ8 distance error for recall@10 comfortably above 0.85 at high QPS."
+      },
+      "eval_ok": true,
+      "eval_status": "OK",
+      "metrics": {
+        "recall_at_10": 0.8985,
+        "recall_at_k": 0.8985,
+        "serving_peak_wset_mb": 66.035,
+        "base_wset_mb": 48.637,
+        "base_rss_mb": 48.637,
+        "base_peak_wset_mb": 48.637,
+        "after_load_rss_mb": 60.477,
+        "serving_end_rss_mb": 66.035,
+        "build_time_s": 0.92373,
+        "build_peak_wset_mb": 193.336,
+        "effective_qps": 1014.88,
+        "index_disk_mb": 11.5953,
+        "serving_wset_delta_mb": 17.398,
+        "serving_peak_delta_mb": 17.398,
+        "load_time_s": 0.025185,
+        "avg_search_s": 0.197067,
+        "thresholds": {
+          "r_target": 0.85,
+          "m_limit": 70.0,
+          "b_limit": null
+        }
+      },
+      "feasible_qps": 1014.88,
+      "bucket": "SUCCESS",
+      "bucket_detail": "all_constraints_met",
+      "feedback_sent_to_next_round": null,
+      "is_best_so_far": true
+    }
+  ],
+  "rounds_used": 2,
+  "final_status": "COMPLETED",
+  "final_bucket": "SUCCESS",
+  "infra_error": null,
+  "final_best": {
+    "round": 2,
+    "strategy_family": "ivf_sq8",
+    "strategy_key": "ivf_sq8:{\"nlist\": 256, \"nprobe\": 32}",
+    "template_decision": {
+      "algorithm": "ivf_sq8",
+      "params": {
+        "nlist": 256,
+        "nprobe": 32
+      },
+      "reasoning": "Full-precision options (exact/ivf_flat/hnsw) all keep 46 MiB of float32 vectors and exceeded the 70 MB serving cap; IVFSQ8 stores 8-bit codes (30000x384 B ~ 11.5 MiB + 0.4 MiB coarse centroids) so peak stays ~67 MiB, while nlist=256/nprobe=32 scans ~3.7k candidates with low SQ8 distance error for recall@10 comfortably above 0.85 at high QPS."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 256\nIVF_NPROBE = 32\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFScalarQuantizer(\n        quantizer, dim, IVF_NLIST, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2\n    )\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "SUCCESS",
+    "bucket_detail": "all_constraints_met",
+    "feasible_qps": 1014.88,
+    "metrics": {
+      "recall_at_10": 0.8985,
+      "recall_at_k": 0.8985,
+      "serving_peak_wset_mb": 66.035,
+      "base_wset_mb": 48.637,
+      "base_rss_mb": 48.637,
+      "base_peak_wset_mb": 48.637,
+      "after_load_rss_mb": 60.477,
+      "serving_end_rss_mb": 66.035,
+      "build_time_s": 0.92373,
+      "build_peak_wset_mb": 193.336,
+      "effective_qps": 1014.88,
+      "index_disk_mb": 11.5953,
+      "serving_wset_delta_mb": 17.398,
+      "serving_peak_delta_mb": 17.398,
+      "load_time_s": 0.025185,
+      "avg_search_s": 0.197067,
+      "thresholds": {
+        "r_target": 0.85,
+        "m_limit": 70.0,
+        "b_limit": null
+      }
+    },
+    "feasible_qps_normalized": 0.6454
+  },
+  "final_last": {
+    "round": 2,
+    "strategy_family": "ivf_sq8",
+    "strategy_key": "ivf_sq8:{\"nlist\": 256, \"nprobe\": 32}",
+    "template_decision": {
+      "algorithm": "ivf_sq8",
+      "params": {
+        "nlist": 256,
+        "nprobe": 32
+      },
+      "reasoning": "Full-precision options (exact/ivf_flat/hnsw) all keep 46 MiB of float32 vectors and exceeded the 70 MB serving cap; IVFSQ8 stores 8-bit codes (30000x384 B ~ 11.5 MiB + 0.4 MiB coarse centroids) so peak stays ~67 MiB, while nlist=256/nprobe=32 scans ~3.7k candidates with low SQ8 distance error for recall@10 comfortably above 0.85 at high QPS."
+    },
+    "rendered_code": "import faiss\nimport numpy as np\n\n\ndef _pad_to_k(indices, k):\n    kk = int(indices.shape[1])\n    if kk == int(k):\n        return indices\n    out = np.full((indices.shape[0], int(k)), -1, dtype=np.int64)\n    take = int(min(kk, int(k)))\n    out[:, :take] = indices[:, :take]\n    return out\n\n\nIVF_NLIST = 256\nIVF_NPROBE = 32\n\n\ndef build_index(vectors):\n    x = np.ascontiguousarray(vectors, dtype=np.float32)\n    dim = int(x.shape[1])\n    quantizer = faiss.IndexFlatL2(dim)\n    index = faiss.IndexIVFScalarQuantizer(\n        quantizer, dim, IVF_NLIST, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_L2\n    )\n    index.train(x)\n    index.add(x)\n    return index\n\n\ndef search_index(index, query_vectors, k):\n    index.nprobe = IVF_NPROBE\n    q = np.ascontiguousarray(query_vectors, dtype=np.float32)\n    kk = int(min(int(k), int(index.ntotal)))\n    _distances, indices = index.search(q, kk)\n    indices = np.asarray(indices, dtype=np.int64)\n    return _pad_to_k(indices, int(k))\n",
+    "parsed_ok": true,
+    "eval_ok": true,
+    "eval_status": "OK",
+    "bucket": "SUCCESS",
+    "bucket_detail": "all_constraints_met",
+    "feasible_qps": 1014.88,
+    "metrics": {
+      "recall_at_10": 0.8985,
+      "recall_at_k": 0.8985,
+      "serving_peak_wset_mb": 66.035,
+      "base_wset_mb": 48.637,
+      "base_rss_mb": 48.637,
+      "base_peak_wset_mb": 48.637,
+      "after_load_rss_mb": 60.477,
+      "serving_end_rss_mb": 66.035,
+      "build_time_s": 0.92373,
+      "build_peak_wset_mb": 193.336,
+      "effective_qps": 1014.88,
+      "index_disk_mb": 11.5953,
+      "serving_wset_delta_mb": 17.398,
+      "serving_peak_delta_mb": 17.398,
+      "load_time_s": 0.025185,
+      "avg_search_s": 0.197067,
+      "thresholds": {
+        "r_target": 0.85,
+        "m_limit": 70.0,
+        "b_limit": null
+      }
+    }
+  },
+  "first_success_round": 2,
+  "early_stopped": true,
+  "regressed_after_success": false,
+  "total_prompt_tokens": 2170,
+  "total_completion_tokens": 9869,
+  "total_reasoning_tokens": 9648,
+  "reasoning_tokens_sources": [
+    "api"
+  ],
+  "total_tokens": 12039,
+  "total_llm_latency_s": 55.1416,
+  "total_infra_retries": 0,
+  "created_at_utc": "2027-01-02T08:02:30.133146+00:00"
+}

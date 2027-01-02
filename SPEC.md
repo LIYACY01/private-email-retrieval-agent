@@ -1,6 +1,6 @@
-# SPEC.md (v1.0.6) — 私有邮件检索系统 Agent（任务 4.1）
+# SPEC.md (v1.0.7) — 私有邮件检索系统 Agent（任务 4.1）
 
-> **状态**：`v1.0.6（在完整保留 v1.0.5 / v3-exp-frozen 冻结基线与 T4.2 15 页初版报告存档的前提下，新增第 5.3 节隔离补充实验契约：E1 同温控参、E2 C++ 内存反转临界曲线与 omp=8 门控敏感性审计、E3 单查询端到端图文交付样例、E4 场景 C n=20/arm 扩样本与精确非参数检验，全部独立目录落盘、零改动既有冻结数据）`。
+> **状态**：`v1.0.7（在完整保留 v1.0.5 / v3-exp-frozen 冻结基线与 T4.2 15 页初版报告存档的前提下，升级第 5.3 节隔离补充实验与统计审计契约：三档主矩阵模型全对称扩充至 n=20/arm 共 168 格、混合架构 P/E 核会话吞吐隔离与 G1/G2/G0 三级门控校准、free/template 分层主检验、Equal-Call 单位成功 Token 成本与双口径截断率）`。
 > **对应课程要求**：《机器学习理论》期末报告任务 4.1（截止 **2027-01-12**；核心算法设计或分析 ≥ 5 页；提交 Word/PDF + 完整可复现代码）。
 
 ---
@@ -102,7 +102,7 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
    - **`V_rule`（20 行确定性专家规则表，零成本）**：`src/baselines/rule_router.py`（按 `N` / `M_limit` / `B_limit` 启发式路由；报告诚实标注为**同源事后专家规则上界**，用以界定「何时规则足够、何时需要 LLM Agent 自由写码与自修正」）。
    - **`V0`（LLM Baseline）**：仅给任务目标 + 约束 + 统一引擎菜单（含 `ivf_sq8`）+ 固定函数签名，无 `DataProfile`、无反馈（1 轮）。
    - **`V1`（LLM + Profiler）**：在 V0 上增加 `DataProfile` JSON（1 轮）。
-   - **`V1-resample×5`（等预算无反馈对照）**：与 V1 相同输入，独立无反馈采样 5 次（`temperature > 0`）取 `best-so-far`——用 **`V2 − V1-resample×5`** 干净剥离“反馈闭环本身的净增益”与“多试 5 次的抽奖红利”。
+   - **`V1-resample×5`（等轮次 Equal-Call 无反馈重采样对照）**：与 V1 相同输入，独立无反馈调用 5 次（`temperature > 0`）取 `best-so-far`——用 **`V2 − V1-resample×5`** 在相同最大评测轮次（5-attempt）下剥离“运行时反馈闭环净增益”与“独立重采样抽奖红利”；因有状态反馈与无状态重采样的单轮思考长度不同，经济学对比须并列单局 Token（中位数 `[min, max]` 与均值）及**单位成功期望 Token 成本（`Tokens / Success` = $\sum \text{Tok} / N_{\text{succ}}$）**。
    - **`V2`（Full Agent）**：完整状态机（`Profile → Route → CodeGen → Isolated Verify → Diagnose/Retry`，`max_rounds = 5`）：
      - **AIDE 式确定性交付规则**：首次命中 `SUCCESS` 立即提前终止；若 5 轮未提前终止，交付历史已验证 **`FeasibleQPS` 最高的一轮（`best-so-far`）**，日志同时记录 `final_best`、`final_last` 与回退率（成功后又变差的比例）；
      - **Metric-Only 防泄底硬约束**：外循环反馈只允许包含「失败桶 + 数值差值（如 `serving_peak_wset_mb=102.1 > 70.0 MB`）+ 精简结构化报错（≤600 字符）」，**严禁出现任何推荐引擎名**；任务 prompt 严禁包含场景→最优引擎映射列；V0/V1/V2 共享完全一致的候选引擎菜单，冻结后不得逐场景调词；
@@ -169,21 +169,27 @@ $$\text{FeasibleQPS} = \begin{cases} \text{effective\_qps}, & \text{if } \text{R
 - **显存执行纪律**：在 8 GB 显存 GPU 上，`qwen3:4b` 与 `qwen3:8b` 必须**按模型串行执行**（跑完一个调用 `keep_alive: 0` 卸载后再切换下一个，防止同时驻留触发显存溢出或掉进 CPU）。
 - **重复次数与一致性汇报**：全矩阵每格运行 **`n_repeats = 3`**；强制并列汇报 **`pass@1`**（首轮通过率）、**`pass@3`**（3 次中至少 1 次成功）、**`pass^3`**（3 次全部 `SUCCESS` 的一致性率）、成功计数 `k/3`（附 Wilson 置信区间，不对 3 样本硬报 mean±std）、`FeasibleQPS`（`final_best` 与 `final_last` 中位数与极值范围）以及 **Token 成本–成功率帕累托表**（显式注明 `reasoning_tokens_source`）。
 
-### 5.3 补充受控实验与机理核验契约（v1.0.6 隔离增补）
+### 5.3 补充受控实验与机理核验契约（v1.0.7 隔离增补）
 
 > **冻结与隔离硬红线**：严禁修改、覆盖或删除既有冻结基线——`outputs/runs/exp_v1/`（216 格）、`outputs/runs/exp_v1_frontier_scenC/`（24 格）、`outputs/baselines/pareto_3k.json`、`outputs/baselines/pareto_30k.json` 与 `outputs/baselines/non_llm_baselines.json`。`python -m src.reporter --dpi 300` 默认产物与 `pytest` 既有 `114 passed` 行为必须保持 100% 向后兼容。全部 GPU 向量化、FAISS 独立子进程评测与本地 Ollama 推理仍统一在同一台 GPU 实验主机上执行；扩样本结果无论是否显著，均须如实全量汇报，严禁挑种子或删改轨迹。分步实施细则见 [SUPPLEMENTARY_TASKS.md](SUPPLEMENTARY_TASKS.md)。
 
 | 编号 | 对应任务 | 范围与样本 / 种子契约 | 隔离落盘路径（严禁写回 `exp_v1/`） | 核心核验与统计口径 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`E1`** | `TS.2` | `deepseek-flash` × 场景 C × `V2` × `{free, template}` × `seeds 42..51`（共 **20 格**）；显式传 `--temperature 0.6 --top-p 0.95`（调度器新增可选参数，默认 `None` 保持既有行为零变化） | `outputs/runs/exp_v1_supp_ds_t06_scenC/` | 消除端云 `T=0.6` vs `T=0.0` 解码温度混杂：`s42..s44`（6 格）与 `exp_v1` 原 `T=0.0` 构成同编号控温对照，`s42..s51`（20 格）构成同温 `n=20` 云端 `V2` 臂 |
+| **`E1`** | `TS.2` | `deepseek-flash` × 场景 C × `V2` × `{free, template}` × `seeds 42..51`（共 **20 格**）；显式传 `--temperature 0.6 --top-p 0.95`（调度器新增可选参数，默认 `None` 保持既有行为零变化） | `outputs/runs/exp_v1_supp_ds_t06_scenC/` | 检验端云 `T=0.6` vs `T=0.0` 解码温度敏感性与失败桶迁移：`s42..s51`（20 格）与合并后 `V2@T0.0`（20 格）做 `n=20 vs 20` 同规模双侧 Fisher 精确检验、双口径截断率与 `Tokens / Success` 对照 |
 | **`E2`** | `TS.1` | 零 LLM 纯确定性实测：（2A）冻结 `enron_30k` 上对比 `IVF-PQ(nlist=128, m=128, nbits=8, nprobe=64)` 的 `use_precomputed_table = 1` vs `0`、`IVF-PQ(nlist=64, m=128, nbits=8, nprobe=64)` 及 `IVF-SQ8(nlist=128, nprobe=16)`（各 5× Stage B）；（2B）$N \in \{10\text{k}, 30\text{k}, 60\text{k}, 100\text{k}, 150\text{k}, 200\text{k}\}$ 规模上对比 `IVF-SQ8(nlist=128, nprobe=16)` 与 `IVF-PQ(nlist=128, m=128, nbits=8, nprobe=64)`（每点 3× Stage B）；（2C）`omp_threads=8` 下复测场景 A/B/C Phase 1 最优配置（各 5× Stage B） | `outputs/baselines/supp_memory_crossover.json`、`outputs/baselines/supp_omp8_gate_sensitivity.json`、`outputs/figures/report/fig_supp_memory_crossover.{png,pdf}`（200k 向量仅缓存在 `.local_data/benchmarks/supp_enron_200k/`，不入 Git） | 沿用 `psutil` `peak_wset` 与 `omp_threads=8` 独立子进程口径；纠偏 PQ 子码本总体积为 $2^{\text{nbits}} \cdot d \cdot 4\text{ B} = 0.375\text{ MiB}$（`393,216 B`，与 $m$ 无关），随 $m$ 膨胀的是残差 ADC 预计算表 $4 \cdot \text{nlist} \cdot m \cdot 2^{\text{nbits}}$ 字节（`nlist=128/64` 对应 `16/8 MiB`）与距离缓冲；定位实测交叉规模 $N^*$；离线重判 240 局在 $0.5 \times Q_{\text{ref}}^{\text{omp8}}$ 与 Phase 3 全局最优 50% 门限下的达标变化（声明 `V2` 因旧门限已 `early_stop`，离线重判属保守下界审计） |
 | **`E3`** | `TS.4` | 单查询端到端业务图文交付实例（固定查询演示，强制 `redact_pii=True, include_body_preview=False`） | `outputs/reports/demo_single_query_topk.md`、`outputs/figures/report/fig_demo_query_results.{png,pdf}` | 补齐任务 4.1“输出图文检索结果（图片和表格）”终端闭环：脱敏 Top-10 命中表 + 语料背景 vs 命中月度时间线分布图 + 2D PCA 语义投影散点图 |
-| **`E4`** | `TS.2` / `TS.3` / `TS.4` | 场景 C 扩样本：`deepseek-flash`（默认采样，56 格）与 `qwen3:8b`（56 格）× `{V0, V1, V1_resample5, V2}` × `{free, template}` × `seeds 45..51`（合计 **112 格**） | 轨迹：`outputs/runs/exp_v1_supp_scenC_ext/`；统计报表与图：`outputs/reports/table_supp_scenC_n20.{md,csv}`、`outputs/reports/supp_statistical_tests.json`、`outputs/figures/report/fig_supp_scenC_n20.{png,pdf}` | 与 `exp_v1/` 场景 C 既有 `seeds 42..44`（每模型 24 格）经严格去重与零交叉污染校验合并为每臂 **`n = 20`**（10 `free` + 10 `template`）；详见下方精确统计口径 |
+| **`E4`** | `TS.2` / `TS.3` / `TS.3b` / `TS.4` | 场景 C 主矩阵三档模型全对称扩样本：`deepseek-flash`（默认采样，56 格）、`qwen3:8b`（56 格）与 `qwen3:4b`（56 格）× `{V0, V1, V1_resample5, V2}` × `{free, template}` × `seeds 45..51`（合计 **168 格**；`kimi-k3.1-pro` 维持 `n=6` 独立前沿上限锚点，不混入 `n=20` 分母） | 轨迹：`outputs/runs/exp_v1_supp_scenC_ext/`；统计报表与图：`outputs/reports/table_supp_scenC_n20.{md,csv}`、`outputs/reports/supp_statistical_tests.json`、`outputs/figures/report/fig_supp_scenC_n20.{png,pdf}` | 与 `exp_v1/` 场景 C 既有 `seeds 42..44`（三档共 72 格）经严格去重与零交叉污染校验合并为三档模型全对称每臂 **`n = 20`**（10 `free` + 10 `template`）；详见下方五项精确统计与方法学门禁 |
 
-**`E4` 精确统计与措辞门禁口径**：
-- **分层指标与合并区间**：并列汇报合并 `k/20`、`free` 分层 `k/10`、`template` 分层 `k/10`、`pass@1`、`pass@5`、`pass^3`、分层区间与合并 Wilson 95% CI。跨模式/跨场景聚合格属固定分层 **Poisson-Binomial** 试验（层内方差和 $\le n\bar{p}(1-\bar{p})$），合并 Wilson CI 仅作保守方差上界参考。
-- **精确非参数假设检验（零外部统计包依赖）**：使用纯 Python 标准库 `math.comb` 实现超几何**双侧 Fisher 精确检验**，定义为 $p = \sum_{x :\,P(x) \le P(x_{\text{obs}}) + 10^{-12}} P(x)$；并列汇报同 `trial_id` 配对精确二项符号检验 / McNemar 精确 `p` 值。核心对比集覆盖：`qwen3:8b V2` vs `deepseek-flash {V0, V1, V1_resample5, V2@T0.0, V2@T0.6}`、各模型组内 `V2 vs V1_resample5`、以及 `deepseek-flash V2 T=0.6 vs T=0.0`。
-- **代码盲审与正文措辞硬门禁**：新增统计检验与汇总脚本须通过 **Gate 2b-supp**（`dsh` DeepSeek Pro 隔离盲审）；正文严格按实测 `p` 值措辞——仅当 `p < 0.05` 时方可表述为“统计显著”，当 `p >= 0.05` 时一律标注为“点估计反超 / 探索性优势（附精确 `p` 值）”。
+**`E1 & E4` 精确统计、门控校准与措辞门禁口径（v1.0.7 五项审校加固）**：
+1. **混合架构 P/E 核会话吞吐隔离与三级门控校准（解 P0）**：实测确认 Windows 11 混合架构（`i9-13900HX` `8P+16E`）即使电源模式锁定高性能，无前台窗口的 SSH Session-0 后台服务默认将 `NORMAL_PRIORITY_CLASS` 子进程调度至 E 核簇（`ivf_sq8(256,32)` 建库 `~0.93s`、`~858–1,015 QPS`），而绑定 P 核簇 + `HIGH_PRIORITY_CLASS` 为 `0.247s`、`~3,962–4,712 QPS`（约 `4.6×` 吞吐阶跃，但 `Recall@10`、`index_disk_mb` 与 `serving_peak_wset_mb` 完全恒定）。为保持 `s45..s51` 跨模型严格同机态对称，不中途篡改评测子进程优先级，并在 `TS.4` 对全部场景 C 轨迹**强制并列汇报三级门控计数**：
+   - **`G1`（`≥ 786.22 QPS`）**：Phase 1 冻结主门控（保持与 `exp_v1` 历史口径 100% 连贯）；
+   - **`G2`（`≥ 542.78 QPS`）**：同机态 `omp=8` 50% 参考门控（$0.5 \times Q_{\text{ref}}^{\text{omp8}}$）；
+   - **`G0`（纯硬约束可行率）**：仅核验 `Recall@10 >= 0.85 ∧ serving_peak_wset_mb <= 70.0 MB`（彻底硬件频率/核心调度无关）；
+   - **禁止跨机态直接横比原始 `FQPS`**：跨批次比较达标配置吞吐时，须在单一固定核心亲和度机态下对唯一可行配置做确定性子进程重放校准（零 LLM 成本）。
+2. **`free` / `template` 分层主视图与表征–反馈耦合（解 P1-A）**：图表必须以 **`free` 分层 `k/10` 与 `template` 分层 `k/10`**（各附分层 Wilson 95% CI 与分层双侧 Fisher `p` 值）为主视图，合并 `k/20` 明确标注为固定分层 **Poisson-Binomial** 汇总（合并 Wilson CI 仅作保守方差上界参考），严禁用 `template` 层的高显著性掩盖 `free` 层的样板/截断损耗。
+3. **精确非参数检验主次层级（解 P1-C 伪配对）**：因云端 API 不接收随机种子（`seed` 仅作 `trial_id`），确立纯标准库 `math.comb` 实现的超几何**双侧 Fisher 精确检验**（$p = \sum_{x :\,P(x) \le P(x_{\text{obs}}) + 10^{-12}} P(x)$）为**主检验（Primary Test）**，同 `trial_id` 配对精确二项符号检验 / McNemar 精确 `p` 值列为**辅助参考（Secondary Reference）**。核心对比集覆盖：`qwen3:8b V2` vs `deepseek-flash {V0, V1, V1_resample5, V2@T0.0, V2@T0.6}`、三档模型各自组内 `V2 vs V1_resample5`（含 `qwen3:4b` 负增益反转检验，分别给出分层与合并 `p` 值）、以及 `deepseek-flash V2 T=0.6 vs T=0.0`。
+4. **Equal-Call Token 经济学与双口径截断率（解 P1-C 预算与截断）**：Token 统计统一并列 **`中位数 [min, max]`、均值**及**单位成功期望 Token 成本（`Tokens / Success` = $\sum \text{Tok} / N_{\text{succ}}$，`0` 胜记 `N/A`）**；截断统计统一并列**轮级截断率**（截断轮数 / 总轮数）与**局级受创率**（至少发生 1 轮截断的局数 / 总局数）。
+5. **代码盲审与正文措辞硬门禁（解 P1-B）**：新增统计检验与汇总脚本须通过 **Gate 2b-supp**（`dsh` DeepSeek Pro 隔离盲审）；正文严格按实测 `p` 值定性——仅当 `p < 0.05` 时方可表述为“统计显著”，当 `p >= 0.05` 时一律据实表述为“无统计显著差异 / 点估计趋势（附精确 `p` 值）”（如 `E1` `V2@T0.0` vs `V2@T0.6` 须据实定性为胜率对温度不敏感并解析失败桶迁移机理）。
 
 ---
 

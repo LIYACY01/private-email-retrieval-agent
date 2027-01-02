@@ -831,3 +831,193 @@ def test_opencode_frontier_model_specs_and_24_cell_slice(tmp_path: Path) -> None
     assert len(frontier_cells) == 24
     assert all(c.provider == "opencode" and not c.is_local for c in frontier_cells)
 
+
+def test_sampling_override_defaults_none_and_forwards_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = exp.build_parser()
+    args_default = parser.parse_args(["--pilot"])
+    assert args_default.temperature is None
+    assert args_default.top_p is None
+
+    args_override = parser.parse_args(
+        [
+            "--models",
+            "deepseek-flash",
+            "--scenarios",
+            "C",
+            "--modes",
+            "V2",
+            "--seeds",
+            "42",
+            "--temperature",
+            "0.6",
+            "--top-p",
+            "0.95",
+        ]
+    )
+    assert args_override.temperature == pytest.approx(0.6)
+    assert args_override.top_p == pytest.approx(0.95)
+
+    seen_calls: list[tuple[Any, Any]] = []
+
+    def fake_run_agent(**kwargs: Any) -> dict[str, Any]:
+        seen_calls.append((kwargs.get("temperature"), kwargs.get("top_p")))
+        trace = _make_trace(
+            scenario_id=kwargs["scenario_id"],
+            mode=kwargs["mode"],
+            codegen_mode=kwargs["codegen_mode"],
+            model=kwargs["model"],
+            seed=kwargs["seed"],
+            final_bucket="SUCCESS",
+        )
+        atomic_write_json(Path(kwargs["out_path"]), trace)
+        return trace
+
+    def _cells(sub: str) -> list[exp.ExperimentCell]:
+        return exp.build_experiment_matrix(
+            out_dir=tmp_path / sub,
+            scenarios=("C",),
+            modes=("V2",),
+            models=("deepseek-flash",),
+            codegen_modes=("free", "template"),
+            seeds=(42,),
+        )
+
+    # Default run_matrix passes (None, None)
+    exp.run_matrix(
+        _cells("def"),
+        out_dir=tmp_path / "def",
+        resume=False,
+        run_agent_fn=fake_run_agent,
+        log_fn=lambda _m: None,
+        keep_awake=False,
+    )
+    assert seen_calls == [(None, None), (None, None)]
+
+    # Explicit override forwarded in run_matrix
+    seen_calls.clear()
+    exp.run_matrix(
+        _cells("ovr"),
+        out_dir=tmp_path / "ovr",
+        resume=False,
+        temperature=0.6,
+        top_p=0.95,
+        run_agent_fn=fake_run_agent,
+        log_fn=lambda _m: None,
+        keep_awake=False,
+    )
+    assert seen_calls == [(0.6, 0.95), (0.6, 0.95)]
+
+    # Explicit override forwarded across staged initial + retry pass
+    seen_calls.clear()
+    attempts = {"count": 0}
+
+    def flaky_run_agent(**kwargs: Any) -> dict[str, Any]:
+        seen_calls.append((kwargs.get("temperature"), kwargs.get("top_p")))
+        attempts["count"] += 1
+        is_first = attempts["count"] == 1
+        trace = _make_trace(
+            scenario_id=kwargs["scenario_id"],
+            mode=kwargs["mode"],
+            codegen_mode=kwargs["codegen_mode"],
+            model=kwargs["model"],
+            seed=kwargs["seed"],
+            final_status="INFRA_ERROR" if is_first else "COMPLETED",
+            final_bucket="INFRA_ERROR" if is_first else "SUCCESS",
+        )
+        atomic_write_json(Path(kwargs["out_path"]), trace)
+        return trace
+
+    staged_res = exp.run_staged_matrix(
+        _cells("staged_ovr"),
+        out_dir=tmp_path / "staged_ovr",
+        resume=True,
+        temperature=0.6,
+        top_p=0.95,
+        stage_retry_passes=1,
+        stage_retry_cooldown_s=0.0,
+        run_agent_fn=flaky_run_agent,
+        log_fn=lambda _m: None,
+        sleep_fn=lambda _s: None,
+        keep_awake=False,
+    )
+    assert staged_res["exit_code"] == 0
+    assert seen_calls == [(0.6, 0.95), (0.6, 0.95), (0.6, 0.95)]
+
+    # CLI main() forwards parsed overrides to run_matrix
+    captured: dict[str, Any] = {}
+
+    def fake_run_matrix(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        captured["temperature"] = kwargs.get("temperature")
+        captured["top_p"] = kwargs.get("top_p")
+        return {"exit_code": 0}
+
+    monkeypatch.setattr(exp, "run_matrix", fake_run_matrix)
+    rc = exp.main(
+        [
+            "--models",
+            "deepseek-flash",
+            "--scenarios",
+            "C",
+            "--modes",
+            "V2",
+            "--seeds",
+            "42",
+            "--temperature",
+            "0.6",
+            "--top-p",
+            "0.95",
+            "--out-dir",
+            str(tmp_path / "cli"),
+        ]
+    )
+    assert rc == 0
+    assert captured == {"temperature": 0.6, "top_p": 0.95}
+
+    # CLI --dry-run prints sampling override note cleanly
+    rc_dry = exp.main(
+        [
+            "--models",
+            "deepseek-flash",
+            "--scenarios",
+            "C",
+            "--modes",
+            "V2",
+            "--seeds",
+            "42",
+            "--temperature",
+            "0.6",
+            "--top-p",
+            "0.95",
+            "--dry-run",
+            "--out-dir",
+            str(tmp_path / "cli"),
+        ]
+    )
+    assert rc_dry == 0
+    out_dry = capsys.readouterr().out
+    assert "temperature=0.6, top_p=0.95" in out_dry
+
+
+def test_ts2_slice_counts() -> None:
+    slice1 = exp.build_experiment_matrix(
+        out_dir=Path("outputs/runs/exp_v1_supp_ds_t06_scenC"),
+        scenarios=("C",),
+        modes=("V2",),
+        models=("deepseek-flash",),
+        codegen_modes=("free", "template"),
+        seeds=tuple(range(42, 52)),
+    )
+    assert len(slice1) == 20
+
+    slice2 = exp.build_experiment_matrix(
+        out_dir=Path("outputs/runs/exp_v1_supp_scenC_ext"),
+        scenarios=("C",),
+        modes=("V0", "V1", "V1_resample5", "V2"),
+        models=("deepseek-flash",),
+        codegen_modes=("free", "template"),
+        seeds=tuple(range(45, 52)),
+    )
+    assert len(slice2) == 56
+
