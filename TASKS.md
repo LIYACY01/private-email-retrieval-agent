@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 4 / T4.2 Gate 3 多视角隔离盲审与双版本 PDF 终验已完成 → 待用户终审后进入 T4.3 打包提交` ｜ **最新 Git Tag**：`v3-exp-frozen` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 4 / T4.2 保底版本已存档（Commit 731dd3f）& SPEC.md v1.0.6 补充契约已登记 → 下一步进入 TS.1（实验 E2）` ｜ **最新 Git Tag**：`v3-exp-frozen` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -142,4 +142,9 @@
     3. **中文去 AI 味与学术表达盲审（`agy` Claude Sonnet 5.5 `--mode plan`）**：全量采纳 25 项（含摘要 `48/48` 修正为 `deepseek-flash` 四模式合计、区分 `V1_rs5` 回退与 `V2` 构造性早停 0% 回退、修正图 1“非低维流形”线性 PCA 边界、校准 4B Capability Floor 与表 9 一致、去除内部代号 `T1.2`/`方案 A` 及口语词）及 3 处数值自洽核对（`3.9–4.3 MB` 隔离带、`60%–85%` 有效带宽、`21` 轮 = `V0/V1/V1_rs5` 合计）。
     4. **双视觉 PDF 版面终审（OpenCode Go `qwen3.8-flash` 全 15 页快筛 + `agy` Claude Sonnet 5.5 关键页细审）**：定位并根治 `1 BLOCKER`（附录 A.2 双栏代码盒越界）+ `5 MAJOR`（图 2 面板 4/6 裁切接触、图 4 GT 隔离墙文字穿线、图 6 单栏字号过小、图 8/9 漂移及第 12→13 页“截断损耗。”孤行）。
   - **终编与硬验收结果**：`report/main.pdf`（匿名版，**精确 15 页**，`MAIN_COVER_HAS_ANON=True`，**`MAIN_ANY_PII=False`**）与 `report/report_submission.pdf`（提交版，**精确 15 页**，`SUBMISSION_HAS_LOCAL_AUTHOR=True`，被 `.gitignore` 永久排除）；`xelatex` + `bibtex` **0 错误、0 Warning、0 Overfull hbox、0 缺失字符**；全仓 `report/main.tex` 与 `report/refs.bib` 脱敏正则扫描 **`0 HITS`**，`outputs/` 保持 `v3-exp-frozen` 零改动。
-- [ ] **T4.3 整理一键复现入口与 `README.md` 并打包提交** — 确认无 `.env` / `.local_data/` 残留，2027-01-12 前提交完成。
+- [ ] **TS.1（实验 E2）C++ 内存反转临界曲线（`N=10k→200k`）、预计算表开关实证与 `omp=8` 门控敏感性审计** — 零 LLM；细则见 [SUPPLEMENTARY_TASKS.md](SUPPLEMENTARY_TASKS.md) 第 2 节 `TS.1`（产出 `outputs/baselines/supp_memory_crossover.json`、`supp_omp8_gate_sensitivity.json`、`outputs/figures/report/fig_supp_memory_crossover.{png,pdf}`；独立子进程 5×/3× 复测 + 240 局离线敏感性复算）。
+- [ ] **TS.2（实验 E1 + E4 云端）调度器 `--temperature` 透传 + `deepseek-flash` 场景 C 同温切片（`T=0.6`, 20 格）与基线扩充（`seeds 45..51`, 56 格）** — 细则见 [SUPPLEMENTARY_TASKS.md](SUPPLEMENTARY_TASKS.md) 第 2 节 `TS.2`（先 2 格冒烟再放量；独立落盘 `outputs/runs/exp_v1_supp_ds_t06_scenC/` 与 `outputs/runs/exp_v1_supp_scenC_ext/`，严禁触碰 `exp_v1/`）。
+- [ ] **TS.3（实验 E4 本地）场景 C 本地 `qwen3:8b` 追加 `seeds 45..51`（56 格）扩充至每臂 `n=20`** — 细则见 [SUPPLEMENTARY_TASKS.md](SUPPLEMENTARY_TASKS.md) 第 2 节 `TS.3`（先 `--dry-run` 核验 56 格，同目录共存落盘 `outputs/runs/exp_v1_supp_scenC_ext/` 合计 `112/112`；Ollama `100% GPU` & `ctx=12288` 全程探活）。
+- [ ] **TS.4（实验 E3 + 统计汇总）单任务端到端图文检索交付实例 + `n=20` 双侧 Fisher 精确检验报表与补充图导出** — 细则见 [SUPPLEMENTARY_TASKS.md](SUPPLEMENTARY_TASKS.md) 第 2 节 `TS.4`（产出 `outputs/reports/demo_single_query_topk.md`、`fig_demo_query_results.{png,pdf}`、`table_supp_scenC_n20.{md,csv}`、`supp_statistical_tests.json`、`fig_supp_scenC_n20.{png,pdf}`；须过 `pytest` 与 **Gate 2b-supp** `dsh` DeepSeek Pro 盲审）。
+- [ ] **TS.5 终稿 `report/main.tex` 五处审稿硬伤闭环修订 + 四道 Gate 3 独立盲审复验** — 细则见 [SUPPLEMENTARY_TASKS.md](SUPPLEMENTARY_TASKS.md) 第 2 节 `TS.5`（核销瑕疵 #1–#5；重过文数盲审、去 AI 味/主张前置体检、双视觉 PDF 版面终审与双版本匿名脱敏编译）。
+- [ ] **T4.3 整理一键复现入口与 `README.md` 并打包提交** — 衔接 [SUPPLEMENTARY_TASKS.md](SUPPLEMENTARY_TASKS.md) 的 `TS.6`（`pytest` 全绿、脱敏扫描 `0 HITS`、打 Tag `v4-final-submission`、确认无 `.env` / `.local_data/` 残留，2027-01-12 前提交完成）。
