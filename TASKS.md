@@ -1,7 +1,7 @@
 # TASKS.md — 机器学习理论期末报告（任务 4.1）进度与任务看板
 
 > 唯一进度源。每完成一个任务立刻勾选并补充实测数字与产出路径。
-> **当前阶段**：`Phase 3 已全部冻结（T3.3 出版级 4 图 3 表 + 关卡 4 拍板通过） → 下一步进入 Phase 4（T4.1 撰写 6–8 页中文期末报告）` ｜ **最新 Git Tag**：`v3-exp-frozen` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
+> **当前阶段**：`Phase 4 / T4.2 Gate 3 多视角隔离盲审与双版本 PDF 终验已完成 → 待用户终审后进入 T4.3 打包提交` ｜ **最新 Git Tag**：`v3-exp-frozen` ｜ **终极止损检查点**：`2027-01-04` ｜ **最终截止**：`2027-01-12`
 
 ---
 
@@ -135,5 +135,11 @@
   - **产出与双版本脱敏编译**：`report/main.pdf`（公开匿名版，`15` 页，`MAIN_ANY_PII=False`）与 `report/report_submission.pdf`（被 `.gitignore` 排除的课程提交版，`15` 页，自动加载本地私有 `report/author_local.tex` 完整渲染封面信息）。
   - **内容与图表覆盖**：严格执行 [report/OUTLINE.md](report/OUTLINE.md)，嵌入 6 张冻结实测图（PCA 内生维、PQ vs SQ8 & Stage A/B 内存倒挂、Fig 1–4）+ 3 张原生 TikZ 矢量图（6 引擎原理对比、系统闭环与 GT 隔离架构、评测与 4 类互斥失败桶瀑布图）+ 3 张冻结主表（严格拆列 Phase 1/Phase 3 QPS、`MAIN_ALL 216` vs `FRONTIER_C 24` 分母隔离、`table1_channel2_bm25.md` 冻结耗时、底部 `qwen2.5-coder` `n=1` 附注行）+ 场景 C 24 局全量频率表与 13 篇 BibTeX 文献；附录 A/B 收录 5 段真实核心源码与一键复现指南。
   - **自检与脱敏验收**：`xelatex` + `bibtex` 0 错误、0 缺失字符、0 未定义/未引用标签；`latex-thesis-zh` `deai_check.py` 痕迹仅 `1.6%–1.7%`；逐页视觉预览确认 15 页版面与 3 张 TikZ 无重叠截断；`TEX_SANITIZE_HITS=0`（未触碰 `outputs/`，待进入 `T4.2` 独立跨模型盲审）。
-- [ ] **T4.2 Gate 3 独立文数一致性审计** — 逐条对照报告正文数字与 `outputs/` 原始 JSON，清零偏差。
+- [x] **T4.2 Gate 3 多视角隔离盲审、逐项修订与双版本 PDF 验收**
+  - **四道独立盲审证据**（全部落盘于 `.local_data/dsh-tasks/`，零触碰冻结 `outputs/`）：
+    1. **文数与公式盲审（`dsh` DeepSeek Pro）**：`PASS WITH REVISIONS`（**`0 BLOCKER | 0 MAJOR | 5 MINOR`**），全 4 表、Wilson CI、216/24/96 分母隔离、Phase 1/Phase 3 QPS 拆列、`table1` 冻结耗时、`seed=trial_id`、禁单调 Scaling Law 与 `s43/s44` 原始 JSON 逐项吻合；采纳 4 项（Eq.(4) 补吞吐门说明、附录 A.1/A.2 改为 `src/` 逐字节选、`46.5× → 46.54×`、5× 复测值显式溯源 `SPEC.md`），驳回 1 项（不改冻结 `summary.json`）。
+    2. **审稿门控脚本体检（`paper-audit` + `latex-thesis-zh`）**：`check_claim_forward` `0` 命中、`blind_review` clean；修订后 `deai_check --analyze` 正文 AI 痕迹清零（剩余 5 处均为 TikZ/表格代码行）。
+    3. **中文去 AI 味与学术表达盲审（`agy` Claude Sonnet 5.5 `--mode plan`）**：全量采纳 25 项（含摘要 `48/48` 修正为 `deepseek-flash` 四模式合计、区分 `V1_rs5` 回退与 `V2` 构造性早停 0% 回退、修正图 1“非低维流形”线性 PCA 边界、校准 4B Capability Floor 与表 9 一致、去除内部代号 `T1.2`/`方案 A` 及口语词）及 3 处数值自洽核对（`3.9–4.3 MB` 隔离带、`60%–85%` 有效带宽、`21` 轮 = `V0/V1/V1_rs5` 合计）。
+    4. **双视觉 PDF 版面终审（OpenCode Go `qwen3.8-flash` 全 15 页快筛 + `agy` Claude Sonnet 5.5 关键页细审）**：定位并根治 `1 BLOCKER`（附录 A.2 双栏代码盒越界）+ `5 MAJOR`（图 2 面板 4/6 裁切接触、图 4 GT 隔离墙文字穿线、图 6 单栏字号过小、图 8/9 漂移及第 12→13 页“截断损耗。”孤行）。
+  - **终编与硬验收结果**：`report/main.pdf`（匿名版，**精确 15 页**，`MAIN_COVER_HAS_ANON=True`，**`MAIN_ANY_PII=False`**）与 `report/report_submission.pdf`（提交版，**精确 15 页**，`SUBMISSION_HAS_LOCAL_AUTHOR=True`，被 `.gitignore` 永久排除）；`xelatex` + `bibtex` **0 错误、0 Warning、0 Overfull hbox、0 缺失字符**；全仓 `report/main.tex` 与 `report/refs.bib` 脱敏正则扫描 **`0 HITS`**，`outputs/` 保持 `v3-exp-frozen` 零改动。
 - [ ] **T4.3 整理一键复现入口与 `README.md` 并打包提交** — 确认无 `.env` / `.local_data/` 残留，2027-01-12 前提交完成。
